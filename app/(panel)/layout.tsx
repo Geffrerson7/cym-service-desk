@@ -1,46 +1,93 @@
 import Link from "next/link";
-import { Suspense } from "react";
+import { type ReactNode, Suspense } from "react";
 
 import { Logo } from "@/components/brand/logo";
+import { MobileNav } from "@/components/panel/mobile-nav";
 import { NavLinks } from "@/components/panel/nav-links";
+import { SidebarToggle } from "@/components/panel/sidebar-toggle";
 import { UserMenu } from "@/components/panel/user-menu";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { ToastProvider } from "@/components/ui/toast";
 import { getNavigation } from "@/lib/navigation";
 import { requireUser } from "@/services/auth";
 
-// La cabecera estática se prerenderiza; lo que depende de la sesión
-// (usuario y menú por rol) llega detrás de <Suspense>.
+// La estructura (barra lateral, cabecera) se prerenderiza; lo que depende de la
+// sesión (menú por rol y datos del usuario) llega detrás de <Suspense>.
 export default function PanelLayout({ children }: LayoutProps<"/">) {
   return (
-    <div className="flex min-h-full flex-1 flex-col bg-surface">
-      <header className="border-b border-line bg-card print:hidden">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
-          <Link
-            href="/"
-            aria-label="Ir al inicio"
-            className="inline-flex min-h-11 items-center rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface focus-visible:outline-none"
-          >
-            <Logo />
-          </Link>
-          <div className="flex items-center gap-3">
-            <Suspense fallback={<UserMenuSkeleton />}>
-              <CurrentUserMenu />
-            </Suspense>
-            <ThemeToggle />
-          </div>
+    <ToastProvider>
+      <PanelShell>{children}</PanelShell>
+    </ToastProvider>
+  );
+}
+
+function HomeLogoLink() {
+  return (
+    <Link
+      href="/"
+      aria-label="Ir al inicio"
+      className="inline-flex min-h-11 items-center rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card focus-visible:outline-none"
+    >
+      <Logo />
+    </Link>
+  );
+}
+
+function PanelShell({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex min-h-full flex-1 bg-surface">
+      {/* Barra lateral (tablet y escritorio) */}
+      <aside
+        id="sidebar"
+        className="sticky top-0 hidden h-dvh w-64 shrink-0 flex-col border-r border-line bg-card md:flex md:in-data-[sidebar=hidden]:hidden print:hidden"
+      >
+        <div className="border-b border-line px-4 py-3">
+          <HomeLogoLink />
         </div>
-        <nav
-          aria-label="Menú principal"
-          className="mx-auto max-w-6xl px-4 pb-2"
-        >
+        <nav aria-label="Menú principal" className="flex-1 overflow-y-auto p-3">
           <Suspense fallback={<NavSkeleton />}>
-            <RoleNavigation />
+            <SidebarNavigation />
           </Suspense>
         </nav>
-      </header>
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6">
-        {children}
-      </main>
+      </aside>
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-30 border-b border-line bg-card print:hidden">
+          <div className="flex items-center justify-between gap-3 px-4 py-3">
+            {/* Tablet y escritorio: ocultar o mostrar la barra lateral */}
+            <div className="hidden items-center gap-1 md:flex">
+              <SidebarToggle />
+              {/* Con la barra lateral oculta, el logo pasa a la cabecera */}
+              <div className="hidden in-data-[sidebar=hidden]:block">
+                <HomeLogoLink />
+              </div>
+            </div>
+            {/* En el celular: botón del menú y logo */}
+            <div className="flex items-center gap-1 md:hidden">
+              <Suspense
+                fallback={
+                  <div
+                    aria-hidden="true"
+                    className="size-11 animate-pulse rounded-lg bg-muted"
+                  />
+                }
+              >
+                <MobileNavigation />
+              </Suspense>
+              <HomeLogoLink />
+            </div>
+            <div className="ml-auto flex items-center gap-3">
+              <Suspense fallback={<UserMenuSkeleton />}>
+                <CurrentUserMenu />
+              </Suspense>
+              <ThemeToggle />
+            </div>
+          </div>
+        </header>
+        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6">
+          {children}
+        </main>
+      </div>
     </div>
   );
 }
@@ -50,9 +97,16 @@ async function CurrentUserMenu() {
   return <UserMenu user={user} />;
 }
 
-async function RoleNavigation() {
+async function SidebarNavigation() {
   const user = await requireUser();
   return <NavLinks items={getNavigation(user.role)} />;
+}
+
+async function MobileNavigation() {
+  const user = await requireUser();
+  return (
+    <MobileNav items={getNavigation(user.role)} brand={<HomeLogoLink />} />
+  );
 }
 
 function UserMenuSkeleton() {
@@ -66,10 +120,11 @@ function UserMenuSkeleton() {
 
 function NavSkeleton() {
   return (
-    <div className="flex gap-1" aria-hidden="true">
-      <div className="h-11 w-20 animate-pulse rounded-lg bg-muted" />
-      <div className="h-11 w-24 animate-pulse rounded-lg bg-muted" />
-      <div className="h-11 w-20 animate-pulse rounded-lg bg-muted" />
+    <div className="flex flex-col gap-1" aria-hidden="true">
+      <div className="mx-3 mb-2 h-3 w-20 animate-pulse rounded bg-muted" />
+      <div className="h-11 animate-pulse rounded-lg bg-muted" />
+      <div className="h-11 animate-pulse rounded-lg bg-muted" />
+      <div className="h-11 animate-pulse rounded-lg bg-muted" />
     </div>
   );
 }
