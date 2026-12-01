@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { scheduleSchema } from "@/lib/schedule";
 import { requiredText, whatsappSchema } from "@/lib/schemas/common";
 
 export const branchSchema = z.object({
@@ -11,7 +12,7 @@ export const branchSchema = z.object({
     .regex(/^[A-Z]{3}$/, { error: "El prefijo debe tener 3 letras (A-Z)." }),
   address: requiredText("Ingresa la dirección.", 200),
   whatsapp: whatsappSchema,
-  openingHours: requiredText("Ingresa el horario de atención.", 120),
+  openingSchedule: scheduleSchema,
 });
 
 export type BranchInput = z.infer<typeof branchSchema>;

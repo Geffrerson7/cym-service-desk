@@ -8,7 +8,10 @@ const valid = {
   prefix: "tru",
   address: "Jr. Pizarro 123, Trujillo",
   whatsapp: "987 654 321",
-  openingHours: "Lun a sáb, 9:00 a 19:00",
+  openingSchedule: [
+    { day: 1, opens: "09:00", closes: "18:00" },
+    { day: 6, opens: "09:00", closes: "13:00" },
+  ],
 };
 
 describe("branchSchema (HU-02)", () => {
@@ -20,7 +23,7 @@ describe("branchSchema (HU-02)", () => {
     });
   });
 
-  it.each(["name", "prefix", "address", "whatsapp", "openingHours"] as const)(
+  it.each(["name", "prefix", "address", "whatsapp"] as const)(
     "el campo %s es obligatorio",
     (field) => {
       const result = branchSchema.safeParse({ ...valid, [field]: "   " });
@@ -28,6 +31,12 @@ describe("branchSchema (HU-02)", () => {
       expect(result.error?.issues[0]?.path).toEqual([field]);
     },
   );
+
+  it("exige al menos un día en el horario de atención", () => {
+    const result = branchSchema.safeParse({ ...valid, openingSchedule: [] });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0]?.path).toEqual(["openingSchedule"]);
+  });
 
   it.each(["TR", "TRUJ", "T1U", "TRÑ"])(
     "rechaza el prefijo %s (deben ser 3 letras A-Z)",

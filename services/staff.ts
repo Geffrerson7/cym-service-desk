@@ -3,6 +3,7 @@
 import type { Role } from "@/generated/prisma/enums";
 import { type ActionResult, fail, ok } from "@/lib/action-result";
 import { auth } from "@/lib/auth";
+import { PAGE_SIZE, type Paginated, paginate } from "@/lib/pagination";
 import type {
   StaffCreateInput,
   StaffFilters,
@@ -32,56 +33,43 @@ export type StaffListItem = {
   email: string;
   role: StaffRole;
   isActive: boolean;
+  branchId: string | null;
   branchName: string | null;
 };
 
-/** null si el usuario no puede ver al personal. */
+/** Una página del personal (con filtros). null si el usuario no puede verlo. */
 export async function listStaff(
   user: SessionUser,
   filters: StaffFilters,
-): Promise<StaffListItem[] | null> {
+  page: number,
+): Promise<Paginated<StaffListItem> | null> {
   if (!canViewGlobalSettings(user.role)) return null;
-  const staff = await staffRepository.listStaff(filters);
-  return staff.flatMap((member) =>
-    isStaffRole(member.role)
-      ? [
-          {
-            id: member.id,
-            name: member.name,
-            email: member.email,
-            role: member.role,
-            isActive: member.isActive,
-            branchName: member.branch?.name ?? null,
-          },
-        ]
-      : [],
-  );
-}
-
-export type StaffDetail = StaffListItem & {
-  branchId: string | null;
-  /** Solo para técnicos: órdenes asignadas sin entregar ni cerrar. */
-  activeOrders: string[];
-};
-
-export async function getStaffMember(
-  user: SessionUser,
-  id: string,
-): Promise<StaffDetail | null> {
-  if (!canViewGlobalSettings(user.role)) return null;
-  const member = await staffRepository.findStaffMember(id);
-  if (!member || !isStaffRole(member.role)) return null;
-  const activeOrders =
-    member.role === "TECNICO" ? await activeOrdersOf(member.id) : [];
+  const pagination = paginate({
+    total: await staffRepository.countStaff(filters),
+    page,
+    pageSize: PAGE_SIZE,
+  });
+  const staff = await staffRepository.listStaff(filters, {
+    skip: pagination.skip,
+    take: pagination.pageSize,
+  });
   return {
-    id: member.id,
-    name: member.name,
-    email: member.email,
-    role: member.role,
-    isActive: member.isActive,
-    branchId: member.branchId,
-    branchName: member.branch?.name ?? null,
-    activeOrders,
+    pagination,
+    items: staff.flatMap((member) =>
+      isStaffRole(member.role)
+        ? [
+            {
+              id: member.id,
+              name: member.name,
+              email: member.email,
+              role: member.role,
+              isActive: member.isActive,
+              branchId: member.branchId,
+              branchName: member.branch?.name ?? null,
+            },
+          ]
+        : [],
+    ),
   };
 }
 

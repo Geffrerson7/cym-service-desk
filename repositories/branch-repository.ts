@@ -2,15 +2,28 @@ import { isUniqueViolation } from "@/db/errors";
 import { prisma } from "@/db/prisma";
 import type { BranchInput } from "@/lib/schemas/branch";
 
-export function listBranchesWithStaffCount() {
+export function countBranches() {
+  return prisma.branch.count();
+}
+
+/** Una página del listado. Orden estable: activas primero, por nombre y por id. */
+export function listBranchesWithStaffCount(page: {
+  skip: number;
+  take: number;
+}) {
   return prisma.branch.findMany({
-    orderBy: [{ isActive: "desc" }, { name: "asc" }],
+    orderBy: [{ isActive: "desc" }, { name: "asc" }, { id: "asc" }],
+    skip: page.skip,
+    take: page.take,
     select: {
       id: true,
       name: true,
       prefix: true,
       address: true,
+      whatsapp: true,
+      openingSchedule: true,
       isActive: true,
+      orderCounter: true,
       _count: { select: { staff: true } },
     },
   });
@@ -33,7 +46,7 @@ export function findBranchById(id: string) {
       prefix: true,
       address: true,
       whatsapp: true,
-      openingHours: true,
+      openingSchedule: true,
       isActive: true,
     },
   });

@@ -5,6 +5,7 @@ import { DEMO_READ_ONLY, FORBIDDEN } from "@/services/authorization";
 
 const staffRepo = vi.hoisted(() => ({
   listStaff: vi.fn(),
+  countStaff: vi.fn(),
   findStaffMember: vi.fn(),
   findActiveOrderNumbersForTechnician: vi.fn(),
   createStaffAccount: vi.fn(),
@@ -34,9 +35,11 @@ const {
 const admin: SessionUser = {
   id: "admin",
   name: "Dueño",
+  email: "duenio@cym.pe",
   role: "ADMIN_GENERAL",
   branchId: null,
   branchName: null,
+  avatarUrl: null,
 };
 const demo: SessionUser = { ...admin, role: "DEMO" };
 const branchAdmin: SessionUser = { ...admin, role: "ADMIN_SUCURSAL" };
@@ -213,25 +216,36 @@ describe("setStaffActive (HU-03, criterio 5)", () => {
 
 describe("listStaff (HU-03, criterio 3)", () => {
   it("pasa los filtros de sucursal y rol al repositorio", async () => {
+    staffRepo.countStaff.mockResolvedValue(12);
     staffRepo.listStaff.mockResolvedValue([technician]);
-    const result = await listStaff(admin, { branchId: "b1", role: "TECNICO" });
-    expect(staffRepo.listStaff).toHaveBeenCalledWith({
+    const result = await listStaff(
+      admin,
+      { branchId: "b1", role: "TECNICO" },
+      2,
+    );
+    expect(staffRepo.countStaff).toHaveBeenCalledWith({
       branchId: "b1",
       role: "TECNICO",
     });
-    expect(result).toEqual([
+    expect(staffRepo.listStaff).toHaveBeenCalledWith(
+      { branchId: "b1", role: "TECNICO" },
+      { skip: 10, take: 10 },
+    );
+    expect(result?.pagination).toMatchObject({ page: 2, from: 11, to: 12 });
+    expect(result?.items).toEqual([
       {
         id: "t1",
         name: "Luis Técnico",
         email: "luis@cym.pe",
         role: "TECNICO",
         isActive: true,
+        branchId: "b1",
         branchName: "Trujillo Centro",
       },
     ]);
   });
 
   it("el administrador de sucursal no ve el listado", async () => {
-    await expect(listStaff(branchAdmin, {})).resolves.toBeNull();
+    await expect(listStaff(branchAdmin, {}, 1)).resolves.toBeNull();
   });
 });
