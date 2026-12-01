@@ -96,3 +96,30 @@ export function dbDateToPlainDate(value: Date): PlainDate {
 export function plainDateToDbDate(date: PlainDate): Date {
   return new Date(toUtcMs(date));
 }
+
+const limaDateTimeFormatter = new Intl.DateTimeFormat("es-PE", {
+  timeZone: BUSINESS_TIME_ZONE,
+  day: "2-digit",
+  month: "2-digit",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+});
+
+const limaShortDateFormatter = new Intl.DateTimeFormat("es-PE", {
+  timeZone: BUSINESS_TIME_ZONE,
+  day: "2-digit",
+  month: "2-digit",
+  year: "numeric",
+});
+
+/** Fecha y hora en Lima para mostrar: "01/12/2026, 18:30". */
+export function formatLimaDateTime(instant: Date): string {
+  return limaDateTimeFormatter.format(instant);
+}
+
+/** Solo la fecha en Lima para mostrar: "01/12/2026". */
+export function formatLimaDate(instant: Date): string {
+  return limaShortDateFormatter.format(instant);
+}

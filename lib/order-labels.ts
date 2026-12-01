@@ -1,0 +1,77 @@
+// Textos de la interfaz para los enums de la orden (tipo de atención,
+// accesorios y estado físico). Los estados están en lib/order-status.ts.
+
+import type {
+  Accessory,
+  OrderEventType,
+  OrderType,
+  PhysicalCondition,
+} from "@/generated/prisma/enums";
+
+export const ORDER_TYPE_LABELS: Record<OrderType, string> = {
+  SERVICE: "Servicio técnico",
+  WARRANTY: "Garantía",
+};
+
+/** En el orden de la ficha (HU-07, criterio 1). */
+export const ACCESSORY_LABELS: Record<Accessory, string> = {
+  CHARGER: "Cargador",
+  BATTERY: "Batería",
+  CABLE: "Cable",
+  MOUSE: "Mouse",
+  CASE: "Maletín",
+  COOLER: "Cooler",
+  OTHER: "Otros",
+};
+
+/** En el orden de la ficha (HU-07, criterio 2). */
+export const PHYSICAL_CONDITION_LABELS: Record<PhysicalCondition, string> = {
+  GOOD: "Buen estado",
+  SCRATCHES: "Rayaduras",
+  DENTS: "Golpes",
+  CRACKS: "Fisuras",
+  MISSING_SCREWS: "Faltan tornillos",
+};
+
+/** "Cargador, Mouse, Otros: funda" o "Sin accesorios" (HU-07, criterio 3). */
+export function describeAccessories(
+  accessories: readonly Accessory[],
+  other: string | null,
+): string {
+  if (accessories.length === 0) return "Sin accesorios";
+  return accessories
+    .map((accessory) =>
+      accessory === "OTHER" && other
+        ? `${ACCESSORY_LABELS.OTHER}: ${other}`
+        : ACCESSORY_LABELS[accessory],
+    )
+    .join(", ");
+}
+
+export function describeConditions(
+  conditions: readonly PhysicalCondition[],
+): string {
+  if (conditions.length === 0) return "Sin registrar";
+  return conditions
+    .map((condition) => PHYSICAL_CONDITION_LABELS[condition])
+    .join(", ");
+}
+
+/** Título de cada entrada del historial de la orden. */
+export const ORDER_EVENT_LABELS: Record<OrderEventType, string> = {
+  CREATED: "Orden registrada",
+  STATUS_CHANGED: "Cambio de estado",
+  NOTE_ADDED: "Nota del trabajo",
+  TECHNICIAN_ASSIGNED: "Técnico asignado",
+  TRANSFERRED: "Transferencia",
+  WARRANTY_EVALUATED: "Evaluación de garantía",
+  STA_SENT: "Envío a la marca",
+  STA_RESOLVED: "Respuesta de la marca",
+  QUOTE_CREATED: "Cotización registrada",
+  QUOTE_APPROVED: "Cotización aprobada",
+  QUOTE_REJECTED: "Cotización rechazada",
+  SETTLEMENT_RECORDED: "Liquidación registrada",
+  TARIFF_ADJUSTED: "Ajuste de tarifa",
+  PAYMENT_RECORDED: "Cobro registrado",
+  DELIVERED: "Entrega",
+};

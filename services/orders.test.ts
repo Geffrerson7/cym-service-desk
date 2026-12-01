@@ -1,0 +1,608 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { OrderCreateInput } from "@/lib/schemas/order";
+import type { SessionUser } from "@/services/auth";
+import { DEMO_READ_ONLY, FORBIDDEN } from "@/services/authorization";
+
+const orderRepo = vi.hoisted(() => ({
+  createServiceOrder: vi.fn(),
+  countOrders: vi.fn(),
+  listOrders: vi.fn(),
+  findOrderDetail: vi.fn(),
+  findOrderForUpdate: vi.fn(),
+  assignTechnician: vi.fn(),
+}));
+const branchRepo = vi.hoisted(() => ({
+  findBranchById: vi.fn(),
+  listBranchOptions: vi.fn(),
+}));
+const customerRepo = vi.hoisted(() => ({ findCustomerByDocument: vi.fn() }));
+const equipmentRepo = vi.hoisted(() => ({
+  listActiveEquipmentTypes: vi.fn(),
+  findEquipmentType: vi.fn(),
+}));
+const staffRepo = vi.hoisted(() => ({
+  findStaffMember: vi.fn(),
+  listActiveTechnicians: vi.fn(),
+}));
+const media = vi.hoisted(() => ({
+  isMediaConfigured: vi.fn(),
+  uploadImage: vi.fn(),
+  deleteImage: vi.fn(),
+  evidenceUrl: vi.fn(
+    (publicId: string, variant: string) => `signed:${variant}:${publicId}`,
+  ),
+}));
+
+vi.mock("@/repositories/order-repository", () => orderRepo);
+vi.mock("@/repositories/branch-repository", () => branchRepo);
+vi.mock("@/repositories/customer-repository", () => customerRepo);
+vi.mock("@/repositories/equipment-type-repository", () => equipmentRepo);
+vi.mock("@/repositories/staff-repository", () => staffRepo);
+vi.mock("@/services/media", () => media);
+const decolecta = vi.hoisted(() => ({ findOfficialName: vi.fn() }));
+vi.mock("@/services/decolecta", () => decolecta);
+
+const {
+  assignTechnician,
+  createOrder,
+  getOrderDetail,
+  getOrderFormOptions,
+  listOrders,
+  lookupCustomer,
+  MEDIA_UNAVAILABLE,
+  ORDER_CHANGED,
+} = await import("@/services/orders");
+
+const general: SessionUser = {
+  id: "admin",
+  name: "Dueño",
+  email: "duenio@cym.pe",
+  role: "ADMIN_GENERAL",
+  branchId: null,
+  branchName: null,
+  avatarUrl: null,
+};
+const demo: SessionUser = { ...general, id: "demo", role: "DEMO" };
+const branchAdmin: SessionUser = {
+  ...general,
+  id: "recepcion",
+  role: "ADMIN_SUCURSAL",
+  branchId: "b1",
+  branchName: "Trujillo Centro",
+};
+const technician: SessionUser = {
+  ...general,
+  id: "t1",
+  role: "TECNICO",
+  branchId: "b1",
+  branchName: "Trujillo Centro",
+};
+
+const input: OrderCreateInput = {
+  type: "SERVICE",
+  branchId: "b2",
+  documentType: "DNI",
+  documentNumber: "12345678",
+  name: "Rosa Quispe",
+  whatsapp: "987654321",
+  email: null,
+  equipmentTypeId: "laptop",
+  brand: null,
+  model: null,
+  serialNumber: null,
+  reportedFault: "No enciende",
+  accessories: ["CHARGER"],
+  accessoriesOther: null,
+  physicalConditions: ["SCRATCHES"],
+  physicalNotes: null,
+};
+
+const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]);
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  branchRepo.findBranchById.mockResolvedValue({ id: "b1", isActive: true });
+  equipmentRepo.findEquipmentType.mockResolvedValue({
+    id: "laptop",
+    isActive: true,
+  });
+  orderRepo.createServiceOrder.mockResolvedValue({
+    id: "o1",
+    number: "TRU-000001",
+  });
+  media.isMediaConfigured.mockReturnValue(true);
+  media.uploadImage.mockImplementation(
+    async () => `cym/evidence/${media.uploadImage.mock.calls.length}`,
+  );
+});
+
+describe("createOrder (HU-04 a HU-07)", () => {
+  it("el administrador de sucursal registra en su sucursal, aunque el navegador envíe otra", async () => {
+    await expect(createOrder(branchAdmin, input, [])).resolves.toEqual({
+      ok: true,
+      data: { id: "o1", number: "TRU-000001" },
+    });
+    expect(branchRepo.findBranchById).toHaveBeenCalledWith("b1");
+    expect(orderRepo.createServiceOrder).toHaveBeenCalledWith(
+      expect.objectContaining({
+        branchId: "b1",
+        createdById: "recepcion",
+        type: "SERVICE",
+        customer: {
+          documentType: "DNI",
+          documentNumber: "12345678",
+          name: "Rosa Quispe",
+          whatsapp: "987654321",
+          email: null,
+        },
+        status: "INGRESADO",
+        photoPublicIds: [],
+      }),
+    );
+  });
+
+  it("garantía ingresa como INGRESADO_GARANTIA (HU-04, criterio 4)", async () => {
+    await createOrder(branchAdmin, { ...input, type: "WARRANTY" }, []);
+    expect(orderRepo.createServiceOrder).toHaveBeenCalledWith(
+      expect.objectContaining({ status: "INGRESADO_GARANTIA" }),
+    );
+  });
+
+  it("genera un token largo, distinto del número de orden (HU-04, criterio 5)", async () => {
+    await createOrder(branchAdmin, input, []);
+    const [data] = orderRepo.createServiceOrder.mock.calls[0];
+    expect(data.trackingToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  });
+
+  it("el administrador general elige la sucursal, que debe estar activa", async () => {
+    await createOrder(general, input, []);
+    expect(branchRepo.findBranchById).toHaveBeenCalledWith("b2");
+
+    await expect(
+      createOrder(general, { ...input, branchId: undefined }, []),
+    ).resolves.toMatchObject({
+      ok: false,
+      fieldErrors: { branchId: "Elige la sucursal." },
+    });
+
+    branchRepo.findBranchById.mockResolvedValue({ id: "b2", isActive: false });
+    await expect(createOrder(general, input, [])).resolves.toMatchObject({
+      ok: false,
+      fieldErrors: { branchId: "Elige una sucursal activa." },
+    });
+  });
+
+  it("el tipo de equipo debe ser de la lista activa (HU-06, criterio 1)", async () => {
+    equipmentRepo.findEquipmentType.mockResolvedValue(null);
+    await expect(createOrder(branchAdmin, input, [])).resolves.toMatchObject({
+      ok: false,
+      fieldErrors: { equipmentTypeId: expect.any(String) },
+    });
+    expect(orderRepo.createServiceOrder).not.toHaveBeenCalled();
+  });
+
+  it("la cuenta demo y el técnico no registran órdenes", async () => {
+    await expect(createOrder(demo, input, [])).resolves.toEqual({
+      ok: false,
+      error: DEMO_READ_ONLY,
+    });
+    await expect(createOrder(technician, input, [])).resolves.toEqual({
+      ok: false,
+      error: FORBIDDEN,
+    });
+    expect(orderRepo.createServiceOrder).not.toHaveBeenCalled();
+  });
+
+  it("sube las fotos y guarda solo su public_id", async () => {
+    await createOrder(branchAdmin, input, [JPEG, JPEG]);
+    expect(media.uploadImage).toHaveBeenCalledTimes(2);
+    expect(media.uploadImage).toHaveBeenCalledWith(JPEG, "cym/evidence");
+    expect(orderRepo.createServiceOrder).toHaveBeenCalledWith(
+      expect.objectContaining({
+        photoPublicIds: ["cym/evidence/1", "cym/evidence/2"],
+      }),
+    );
+  });
+
+  it("rechaza más de 5 fotos o archivos que no son imágenes, sin subir nada", async () => {
+    await expect(
+      createOrder(branchAdmin, input, Array(6).fill(JPEG)),
+    ).resolves.toMatchObject({
+      ok: false,
+      fieldErrors: { photos: expect.any(String) },
+    });
+    await expect(
+      createOrder(branchAdmin, input, [new Uint8Array([1, 2, 3])]),
+    ).resolves.toMatchObject({ ok: false });
+    expect(media.uploadImage).not.toHaveBeenCalled();
+  });
+
+  it("si Cloudinary no está configurado, pide quitar las fotos", async () => {
+    media.isMediaConfigured.mockReturnValue(false);
+    await expect(createOrder(branchAdmin, input, [JPEG])).resolves.toEqual({
+      ok: false,
+      error: MEDIA_UNAVAILABLE,
+      fieldErrors: { photos: MEDIA_UNAVAILABLE },
+    });
+    // Sin fotos, la orden sí se guarda.
+    await expect(createOrder(branchAdmin, input, [])).resolves.toMatchObject({
+      ok: true,
+    });
+  });
+
+  it("si la orden no se guarda, borra las fotos ya subidas", async () => {
+    orderRepo.createServiceOrder.mockRejectedValue(new Error("db caída"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await expect(createOrder(branchAdmin, input, [JPEG, JPEG])).rejects.toThrow(
+      "db caída",
+    );
+    expect(media.deleteImage).toHaveBeenCalledWith("cym/evidence/1");
+    expect(media.deleteImage).toHaveBeenCalledWith("cym/evidence/2");
+  });
+});
+
+describe("lookupCustomer (HU-05, criterio 5)", () => {
+  beforeEach(() => {
+    customerRepo.findCustomerByDocument.mockResolvedValue(null);
+    decolecta.findOfficialName.mockResolvedValue(null);
+  });
+
+  it("primero busca el cliente registrado en cualquier sucursal", async () => {
+    customerRepo.findCustomerByDocument.mockResolvedValue({
+      name: "Rosa Quispe",
+      whatsapp: "987654321",
+      email: null,
+    });
+    await expect(
+      lookupCustomer(branchAdmin, "DNI", "12345678"),
+    ).resolves.toEqual({
+      ok: true,
+      data: {
+        source: "customer",
+        name: "Rosa Quispe",
+        whatsapp: "987654321",
+        email: null,
+      },
+    });
+    expect(customerRepo.findCustomerByDocument).toHaveBeenCalledWith(
+      "DNI",
+      "12345678",
+    );
+    expect(decolecta.findOfficialName).not.toHaveBeenCalled();
+  });
+
+  it("si es nuevo, trae el nombre (RENIEC) o la razón social (SUNAT)", async () => {
+    decolecta.findOfficialName.mockResolvedValue("REXTIE S.A.C.");
+    await expect(
+      lookupCustomer(general, "RUC", "20601030013"),
+    ).resolves.toEqual({
+      ok: true,
+      data: { source: "official", name: "REXTIE S.A.C." },
+    });
+    expect(decolecta.findOfficialName).toHaveBeenCalledWith(
+      "RUC",
+      "20601030013",
+    );
+  });
+
+  it("si no se encuentra, se escribe a mano", async () => {
+    await expect(
+      lookupCustomer(branchAdmin, "DNI", "46027897"),
+    ).resolves.toEqual({ ok: true, data: null });
+  });
+
+  it("la demo nunca consulta personas ni empresas reales", async () => {
+    await expect(lookupCustomer(demo, "DNI", "46027897")).resolves.toEqual({
+      ok: true,
+      data: null,
+    });
+    expect(decolecta.findOfficialName).not.toHaveBeenCalled();
+  });
+
+  it("el técnico no consulta datos de clientes", async () => {
+    await expect(
+      lookupCustomer(technician, "DNI", "12345678"),
+    ).resolves.toEqual({ ok: false, error: FORBIDDEN });
+    expect(customerRepo.findCustomerByDocument).not.toHaveBeenCalled();
+    expect(decolecta.findOfficialName).not.toHaveBeenCalled();
+  });
+});
+
+describe("getOrderFormOptions", () => {
+  it("el administrador de sucursal no elige sucursal; el general, entre las activas", async () => {
+    equipmentRepo.listActiveEquipmentTypes.mockResolvedValue([
+      { id: "laptop", name: "Laptop" },
+    ]);
+    branchRepo.listBranchOptions.mockResolvedValue([
+      { id: "b1", name: "Centro", isActive: true },
+      { id: "b2", name: "Norte", isActive: false },
+    ]);
+    await expect(getOrderFormOptions(branchAdmin)).resolves.toMatchObject({
+      branches: null,
+      fixedBranchName: "Trujillo Centro",
+    });
+    await expect(getOrderFormOptions(general)).resolves.toMatchObject({
+      branches: [{ id: "b1", name: "Centro" }],
+    });
+    await expect(getOrderFormOptions(technician)).resolves.toBeNull();
+  });
+});
+
+describe("listOrders (HU-08)", () => {
+  beforeEach(() => {
+    orderRepo.countOrders.mockResolvedValue(0);
+    orderRepo.listOrders.mockResolvedValue([]);
+  });
+
+  it("el administrador de sucursal solo ve su sucursal, aunque filtre por otra", async () => {
+    await listOrders(branchAdmin, { branchId: "b2", status: "INGRESADO" }, 1);
+    expect(orderRepo.listOrders).toHaveBeenCalledWith(
+      { branchId: "b1" },
+      { branchId: undefined, status: "INGRESADO" },
+      { skip: 0, take: 10 },
+    );
+  });
+
+  it("el administrador general (y demo) ven todas y pueden filtrar por sucursal", async () => {
+    await listOrders(general, { branchId: "b2" }, 1);
+    expect(orderRepo.listOrders).toHaveBeenCalledWith(
+      {},
+      { branchId: "b2" },
+      expect.anything(),
+    );
+    await listOrders(demo, {}, 1);
+    expect(orderRepo.countOrders).toHaveBeenLastCalledWith({}, {});
+  });
+
+  it("el técnico solo ve las órdenes asignadas a él", async () => {
+    await listOrders(technician, {}, 1);
+    expect(orderRepo.countOrders).toHaveBeenCalledWith(
+      { technicianId: "t1" },
+      {},
+    );
+  });
+});
+
+const storedOrder = {
+  id: "o1",
+  number: "TRU-000001",
+  trackingToken: "token-largo",
+  type: "SERVICE",
+  status: "INGRESADO",
+  receivedAt: new Date("2026-12-01T15:00:00Z"),
+  branchId: "b1",
+  technicianId: null,
+  brand: null,
+  model: null,
+  serialNumber: null,
+  reportedFault: "No enciende",
+  accessories: [],
+  accessoriesOther: null,
+  physicalConditions: [],
+  physicalNotes: null,
+  branch: {
+    name: "Trujillo Centro",
+    address: "Jr. Pizarro 123",
+    whatsapp: "944111222",
+    openingSchedule: [],
+  },
+  customer: {
+    name: "Rosa Quispe",
+    documentType: "DNI",
+    documentNumber: "12345678",
+    whatsapp: "987654321",
+    email: null,
+  },
+  equipmentType: { name: "Laptop" },
+  technician: null,
+  createdBy: { name: "Recepción" },
+  photos: [{ id: "p1", publicId: "cym/evidence/1" }],
+  events: [],
+};
+
+describe("getOrderDetail (HU-09)", () => {
+  beforeEach(() => {
+    orderRepo.findOrderDetail.mockResolvedValue(storedOrder);
+  });
+
+  it("el administrador de otra sucursal no tiene acceso", async () => {
+    await expect(
+      getOrderDetail({ ...branchAdmin, branchId: "b9" }, "o1"),
+    ).resolves.toEqual({ status: "forbidden" });
+  });
+
+  it("la orden inexistente es not_found", async () => {
+    orderRepo.findOrderDetail.mockResolvedValue(null);
+    await expect(getOrderDetail(general, "x")).resolves.toEqual({
+      status: "not_found",
+    });
+  });
+
+  it("muestra todo al administrador, con URLs firmadas y el enlace de seguimiento", async () => {
+    const result = await getOrderDetail(branchAdmin, "o1");
+    expect(result.status).toBe("ok");
+    if (result.status !== "ok") return;
+    expect(result.order.customer.documentNumber).toBe("12345678");
+    expect(result.order.trackingPath).toBe("/seguimiento/token-largo");
+    expect(result.order.photos).toEqual([
+      {
+        id: "p1",
+        thumbUrl: "signed:thumb:cym/evidence/1",
+        fullUrl: "signed:full:cym/evidence/1",
+      },
+    ]);
+    expect(result.order.permissions).toEqual({
+      showAssign: true,
+      canAssign: true,
+    });
+  });
+
+  it("el técnico ve su orden sin DNI, contacto ni enlace público", async () => {
+    orderRepo.findOrderDetail.mockResolvedValue({
+      ...storedOrder,
+      technicianId: "t1",
+    });
+    const result = await getOrderDetail(technician, "o1");
+    if (result.status !== "ok") throw new Error("se esperaba ok");
+    expect(result.order.customer).toEqual({
+      name: "Rosa Quispe",
+      documentType: "DNI",
+      documentNumber: null,
+      whatsapp: null,
+      email: null,
+    });
+    expect(result.order.trackingPath).toBeNull();
+    expect(result.order.permissions.showAssign).toBe(false);
+  });
+
+  it("el técnico no abre órdenes de otro técnico", async () => {
+    await expect(getOrderDetail(technician, "o1")).resolves.toEqual({
+      status: "forbidden",
+    });
+  });
+
+  it("demo ve el botón de asignar deshabilitado; en órdenes finalizadas no aparece", async () => {
+    const result = await getOrderDetail(demo, "o1");
+    if (result.status !== "ok") throw new Error("se esperaba ok");
+    expect(result.order.permissions).toEqual({
+      showAssign: true,
+      canAssign: false,
+    });
+
+    orderRepo.findOrderDetail.mockResolvedValue({
+      ...storedOrder,
+      status: "ENTREGADO",
+    });
+    const delivered = await getOrderDetail(general, "o1");
+    if (delivered.status !== "ok") throw new Error("se esperaba ok");
+    expect(delivered.order.permissions.showAssign).toBe(false);
+  });
+});
+
+describe("assignTechnician (HU-10)", () => {
+  const order = {
+    id: "o1",
+    number: "TRU-000001",
+    status: "INGRESADO",
+    branchId: "b1",
+    technicianId: null,
+    technician: null,
+  };
+  const luis = {
+    id: "t1",
+    name: "Luis Técnico",
+    role: "TECNICO",
+    isActive: true,
+    branchId: "b1",
+  };
+
+  beforeEach(() => {
+    orderRepo.findOrderForUpdate.mockResolvedValue(order);
+    staffRepo.findStaffMember.mockResolvedValue(luis);
+    orderRepo.assignTechnician.mockResolvedValue(true);
+  });
+
+  it("de INGRESADO pasa a EN_DIAGNOSTICO y lo registra en el historial", async () => {
+    await expect(assignTechnician(branchAdmin, "o1", "t1")).resolves.toEqual({
+      ok: true,
+      data: { technicianName: "Luis Técnico", status: "EN_DIAGNOSTICO" },
+    });
+    expect(orderRepo.assignTechnician).toHaveBeenCalledWith({
+      orderId: "o1",
+      actorId: "recepcion",
+      expected: { status: "INGRESADO", technicianId: null },
+      technicianId: "t1",
+      toStatus: "EN_DIAGNOSTICO",
+      detail: "Técnico asignado: Luis Técnico.",
+      statusDetail: "Ingresado → En diagnóstico, al asignar el técnico.",
+    });
+  });
+
+  it("en otro estado sin técnico, asigna sin cambiar el estado (criterio 3)", async () => {
+    orderRepo.findOrderForUpdate.mockResolvedValue({
+      ...order,
+      status: "INGRESADO_GARANTIA",
+    });
+    await expect(assignTechnician(general, "o1", "t1")).resolves.toMatchObject({
+      ok: true,
+      data: { status: "INGRESADO_GARANTIA" },
+    });
+  });
+
+  it("cambia el técnico por otro de la misma sucursal (criterio 4)", async () => {
+    orderRepo.findOrderForUpdate.mockResolvedValue({
+      ...order,
+      status: "EN_DIAGNOSTICO",
+      technicianId: "t0",
+      technician: { name: "Ana Técnica" },
+    });
+    await assignTechnician(branchAdmin, "o1", "t1");
+    expect(orderRepo.assignTechnician).toHaveBeenCalledWith(
+      expect.objectContaining({
+        toStatus: "EN_DIAGNOSTICO",
+        detail: "Técnico cambiado de Ana Técnica a Luis Técnico.",
+      }),
+    );
+  });
+
+  it("solo técnicos activos de la sucursal de la orden (criterio 1)", async () => {
+    for (const member of [
+      { ...luis, isActive: false },
+      { ...luis, branchId: "b2" },
+      { ...luis, role: "ADMIN_SUCURSAL" },
+      null,
+    ]) {
+      staffRepo.findStaffMember.mockResolvedValue(member);
+      await expect(
+        assignTechnician(branchAdmin, "o1", "t1"),
+      ).resolves.toMatchObject({
+        ok: false,
+        fieldErrors: { technicianId: expect.any(String) },
+      });
+    }
+    expect(orderRepo.assignTechnician).not.toHaveBeenCalled();
+  });
+
+  it("no en órdenes ENTREGADO ni CERRADO_NOTA_CREDITO", async () => {
+    for (const status of ["ENTREGADO", "CERRADO_NOTA_CREDITO"]) {
+      orderRepo.findOrderForUpdate.mockResolvedValue({ ...order, status });
+      await expect(
+        assignTechnician(general, "o1", "t1"),
+      ).resolves.toMatchObject({ ok: false });
+    }
+  });
+
+  it("no reasigna al mismo técnico", async () => {
+    orderRepo.findOrderForUpdate.mockResolvedValue({
+      ...order,
+      technicianId: "t1",
+    });
+    await expect(
+      assignTechnician(branchAdmin, "o1", "t1"),
+    ).resolves.toMatchObject({ ok: false });
+  });
+
+  it("permisos: demo, técnico y administrador de otra sucursal no asignan", async () => {
+    await expect(assignTechnician(demo, "o1", "t1")).resolves.toEqual({
+      ok: false,
+      error: DEMO_READ_ONLY,
+    });
+    await expect(assignTechnician(technician, "o1", "t1")).resolves.toEqual({
+      ok: false,
+      error: FORBIDDEN,
+    });
+    await expect(
+      assignTechnician({ ...branchAdmin, branchId: "b2" }, "o1", "t1"),
+    ).resolves.toEqual({ ok: false, error: FORBIDDEN });
+    expect(orderRepo.assignTechnician).not.toHaveBeenCalled();
+  });
+
+  it("si la orden cambió mientras tanto, no pisa el cambio", async () => {
+    orderRepo.assignTechnician.mockResolvedValue(false);
+    await expect(assignTechnician(branchAdmin, "o1", "t1")).resolves.toEqual({
+      ok: false,
+      error: ORDER_CHANGED,
+    });
+  });
+});

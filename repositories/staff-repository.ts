@@ -126,3 +126,12 @@ export async function setStaffActive(id: string, isActive: boolean) {
     prisma.session.deleteMany({ where: { userId: id } }),
   ]);
 }
+
+/** Técnicos activos de una sucursal, para asignarles órdenes (HU-10). */
+export function listActiveTechnicians(branchId: string) {
+  return prisma.user.findMany({
+    where: { role: "TECNICO", isActive: true, branchId },
+    orderBy: [{ name: "asc" }, { id: "asc" }],
+    select: { id: true, name: true },
+  });
+}

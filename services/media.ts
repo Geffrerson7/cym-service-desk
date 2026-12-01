@@ -59,3 +59,24 @@ export function avatarUrl(publicId: string, size = 96): string {
     ],
   });
 }
+
+/**
+ * URL firmada de una foto de evidencia: miniatura cuadrada o versión ampliada
+ * (hasta 1600 px, sin recortar). Solo para el personal: el cliente nunca las ve.
+ */
+export function evidenceUrl(
+  publicId: string,
+  variant: "thumb" | "full",
+): string {
+  return getCloudinary().url(publicId, {
+    type: "authenticated",
+    sign_url: true,
+    secure: true,
+    transformation: [
+      variant === "thumb"
+        ? { width: 240, height: 240, crop: "fill" }
+        : { width: 1600, height: 1600, crop: "limit" },
+      { fetch_format: "auto", quality: "auto" },
+    ],
+  });
+}

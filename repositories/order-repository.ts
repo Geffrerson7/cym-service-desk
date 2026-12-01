@@ -1,0 +1,290 @@
+import { prisma } from "@/db/prisma";
+import type { Prisma } from "@/generated/prisma/client";
+import type {
+  Accessory,
+  CustomerDocumentType,
+  OrderStatus,
+  OrderType,
+  PhysicalCondition,
+} from "@/generated/prisma/enums";
+import { formatOrderNumber } from "@/lib/order-number";
+import type { OrderFilters } from "@/lib/schemas/order";
+
+export type NewServiceOrder = {
+  branchId: string;
+  createdById: string;
+  type: OrderType;
+  status: OrderStatus;
+  trackingToken: string;
+  customer: {
+    documentType: CustomerDocumentType;
+    documentNumber: string;
+    /** Nombre completo (DNI) o razón social (RUC). */
+    name: string;
+    whatsapp: string;
+    email: string | null;
+  };
+  equipmentTypeId: string;
+  brand: string | null;
+  model: string | null;
+  serialNumber: string | null;
+  reportedFault: string;
+  accessories: Accessory[];
+  accessoriesOther: string | null;
+  physicalConditions: PhysicalCondition[];
+  physicalNotes: string | null;
+  photoPublicIds: string[];
+};
+
+/**
+ * Crea la orden en una sola transacción:
+ * 1. Incrementa el contador de la sucursal. El UPDATE bloquea la fila hasta el
+ *    final de la transacción, así que dos órdenes simultáneas nunca reciben el
+ *    mismo correlativo (HU-04, criterio 2). Nunca count() + 1.
+ * 2. Crea o actualiza el cliente global por su documento (DNI o RUC). El
+ *    documento y el nombre no cambian; solo el WhatsApp y el correo.
+ * 3. Crea la orden con sus fotos y la primera entrada del historial.
+ */
+export function createServiceOrder(data: NewServiceOrder) {
+  return prisma.$transaction(async (tx) => {
+    const branch = await tx.branch.update({
+      where: { id: data.branchId },
+      data: { orderCounter: { increment: 1 } },
+      select: { prefix: true, orderCounter: true },
+    });
+    const number = formatOrderNumber(branch.prefix, branch.orderCounter);
+
+    const customer = await tx.customer.upsert({
+      where: {
+        documentType_documentNumber: {
+          documentType: data.customer.documentType,
+          documentNumber: data.customer.documentNumber,
+        },
+      },
+      create: data.customer,
+      update: {
+        whatsapp: data.customer.whatsapp,
+        email: data.customer.email,
+      },
+      select: { id: true },
+    });
+
+    return tx.serviceOrder.create({
+      data: {
+        number,
+        trackingToken: data.trackingToken,
+        type: data.type,
+        status: data.status,
+        branchId: data.branchId,
+        customerId: customer.id,
+        createdById: data.createdById,
+        equipmentTypeId: data.equipmentTypeId,
+        brand: data.brand,
+        model: data.model,
+        serialNumber: data.serialNumber,
+        reportedFault: data.reportedFault,
+        accessories: data.accessories,
+        accessoriesOther: data.accessoriesOther,
+        physicalConditions: data.physicalConditions,
+        physicalNotes: data.physicalNotes,
+        photos: {
+          create: data.photoPublicIds.map((publicId) => ({ publicId })),
+        },
+        events: {
+          create: {
+            type: "CREATED",
+            actorId: data.createdById,
+            toStatus: data.status,
+            detail: `Orden ${number} registrada.`,
+          },
+        },
+      },
+      select: { id: true, number: true },
+    });
+  });
+}
+
+// ── Listado (HU-08) ─────────────────────────────────────────────
+
+/** Alcance del rol: órdenes de una sucursal, de un técnico o todas ({}). */
+export type OrderScope = { branchId?: string; technicianId?: string };
+
+function orderWhere(
+  scope: OrderScope,
+  filters: OrderFilters,
+): Prisma.ServiceOrderWhereInput {
+  const where: Prisma.ServiceOrderWhereInput = {
+    ...(scope.branchId ? { branchId: scope.branchId } : {}),
+    ...(scope.technicianId ? { technicianId: scope.technicianId } : {}),
+    ...(filters.status ? { status: filters.status } : {}),
+    ...(filters.type ? { type: filters.type } : {}),
+  };
+  // El filtro de sucursal nunca amplía el alcance del rol.
+  if (filters.branchId && !scope.branchId) where.branchId = filters.branchId;
+
+  if (filters.query) {
+    const query = filters.query;
+    where.OR = [
+      { number: { contains: query, mode: "insensitive" } },
+      { customer: { documentNumber: { startsWith: query } } },
+      { customer: { name: { contains: query, mode: "insensitive" } } },
+    ];
+  }
+  return where;
+}
+
+export function countOrders(scope: OrderScope, filters: OrderFilters) {
+  return prisma.serviceOrder.count({ where: orderWhere(scope, filters) });
+}
+
+/** Una página del listado, de la más reciente a la más antigua (orden estable). */
+export function listOrders(
+  scope: OrderScope,
+  filters: OrderFilters,
+  page: { skip: number; take: number },
+) {
+  return prisma.serviceOrder.findMany({
+    where: orderWhere(scope, filters),
+    orderBy: [{ receivedAt: "desc" }, { id: "desc" }],
+    skip: page.skip,
+    take: page.take,
+    select: {
+      id: true,
+      number: true,
+      receivedAt: true,
+      type: true,
+      status: true,
+      branch: { select: { name: true } },
+      customer: { select: { name: true } },
+      equipmentType: { select: { name: true } },
+      technician: { select: { name: true } },
+    },
+  });
+}
+
+// ── Detalle (HU-09) ─────────────────────────────────────────────
+
+export function findOrderDetail(id: string) {
+  return prisma.serviceOrder.findUnique({
+    where: { id },
+    select: {
+      id: true,
+      number: true,
+      trackingToken: true,
+      type: true,
+      status: true,
+      receivedAt: true,
+      branchId: true,
+      technicianId: true,
+      brand: true,
+      model: true,
+      serialNumber: true,
+      reportedFault: true,
+      accessories: true,
+      accessoriesOther: true,
+      physicalConditions: true,
+      physicalNotes: true,
+      branch: {
+        select: {
+          name: true,
+          address: true,
+          whatsapp: true,
+          openingSchedule: true,
+        },
+      },
+      customer: {
+        select: {
+          name: true,
+          documentType: true,
+          documentNumber: true,
+          whatsapp: true,
+          email: true,
+        },
+      },
+      equipmentType: { select: { name: true } },
+      technician: { select: { id: true, name: true } },
+      createdBy: { select: { name: true } },
+      photos: {
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        select: { id: true, publicId: true },
+      },
+      events: {
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        select: {
+          id: true,
+          type: true,
+          detail: true,
+          createdAt: true,
+          actor: { select: { name: true } },
+        },
+      },
+    },
+  });
+}
+
+/** Lo mínimo para decidir permisos y reglas de una acción sobre la orden. */
+export function findOrderForUpdate(id: string) {
+  return prisma.serviceOrder.findUnique({
+    where: { id },
+    select: {
+      id: true,
+      number: true,
+      status: true,
+      branchId: true,
+      technicianId: true,
+      technician: { select: { name: true } },
+    },
+  });
+}
+
+// ── Asignación de técnico (HU-10) ───────────────────────────────
+
+/**
+ * Asigna el técnico (y cambia el estado si corresponde) solo si la orden sigue
+ * como se leyó: evita pisar un cambio hecho al mismo tiempo por otra persona.
+ * El historial se escribe en la misma transacción. false si la orden cambió.
+ */
+export function assignTechnician(data: {
+  orderId: string;
+  actorId: string;
+  expected: { status: OrderStatus; technicianId: string | null };
+  technicianId: string;
+  toStatus: OrderStatus;
+  detail: string;
+  /** Texto de la entrada de cambio de estado, si el estado cambia. */
+  statusDetail: string;
+}): Promise<boolean> {
+  return prisma.$transaction(async (tx) => {
+    const { count } = await tx.serviceOrder.updateMany({
+      where: {
+        id: data.orderId,
+        status: data.expected.status,
+        technicianId: data.expected.technicianId,
+      },
+      data: { technicianId: data.technicianId, status: data.toStatus },
+    });
+    if (count === 0) return false;
+
+    await tx.orderEvent.create({
+      data: {
+        orderId: data.orderId,
+        type: "TECHNICIAN_ASSIGNED",
+        actorId: data.actorId,
+        detail: data.detail,
+      },
+    });
+    if (data.toStatus !== data.expected.status) {
+      await tx.orderEvent.create({
+        data: {
+          orderId: data.orderId,
+          type: "STATUS_CHANGED",
+          actorId: data.actorId,
+          fromStatus: data.expected.status,
+          toStatus: data.toStatus,
+          detail: data.statusDetail,
+        },
+      });
+    }
+    return true;
+  });
+}

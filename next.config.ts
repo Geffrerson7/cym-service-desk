@@ -6,9 +6,11 @@ const nextConfig: NextConfig = {
   partialPrefetching: true,
   experimental: {
     serverActions: {
-      // Por defecto es 1 MB. La foto de perfil puede pesar hasta 2 MB
-      // (lib/image-validation.ts) más el resto del formulario.
-      bodySizeLimit: "3mb",
+      // Por defecto es 1 MB. Una orden lleva hasta 5 fotos de hasta 5 MB
+      // (lib/image-validation.ts). El navegador las reduce antes de enviarlas
+      // (lib/client-image.ts), porque Vercel acepta hasta 4.5 MB por petición;
+      // este límite cubre el peor caso (el navegador no pudo reducirlas).
+      bodySizeLimit: "26mb",
     },
   },
   turbopack: {

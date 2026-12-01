@@ -1,0 +1,244 @@
+// Integración contra Postgres real (TEST_DATABASE_URL). Nunca usa la base de
+// desarrollo: si TEST_DATABASE_URL no está definida, las pruebas se omiten.
+import "dotenv/config";
+
+import { randomUUID } from "node:crypto";
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import type { NewServiceOrder } from "@/repositories/order-repository";
+
+const testUrl = process.env.TEST_DATABASE_URL;
+if (!testUrl) {
+  console.warn(
+    "[order-repository.int] TEST_DATABASE_URL no está definida: se omiten las pruebas de integración.",
+  );
+} else {
+  // El cliente singleton (db/prisma.ts) lee DATABASE_URL al importarse.
+  process.env.DATABASE_URL = testUrl;
+}
+
+const suite = testUrl ? describe : describe.skip;
+
+suite("order-repository (Postgres)", async () => {
+  const { prisma } = await import("@/db/prisma");
+  const repo = await import("@/repositories/order-repository");
+
+  // Prefijo de prueba único (3 letras) para no chocar con otros datos.
+  const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  const prefix = `Q${letters[Math.floor(Math.random() * 26)]}${letters[Math.floor(Math.random() * 26)]}`;
+  const ids = {
+    branch: "",
+    equipmentType: "",
+    admin: randomUUID(),
+    technician: randomUUID(),
+  };
+  /** Números de documento creados, para limpiarlos al final. */
+  const documents: string[] = [];
+
+  function newOrder(dni: string): NewServiceOrder {
+    documents.push(dni);
+    return {
+      branchId: ids.branch,
+      createdById: ids.admin,
+      type: "SERVICE",
+      status: "INGRESADO",
+      trackingToken: randomUUID(),
+      customer: {
+        documentType: "DNI",
+        documentNumber: dni,
+        name: "Cliente Prueba",
+        whatsapp: "987654321",
+        email: null,
+      },
+      equipmentTypeId: ids.equipmentType,
+      brand: null,
+      model: null,
+      serialNumber: null,
+      reportedFault: "Prueba de integración",
+      accessories: [],
+      accessoriesOther: null,
+      physicalConditions: [],
+      physicalNotes: null,
+      photoPublicIds: [],
+    };
+  }
+
+  function randomDni() {
+    return String(Math.floor(10_000_000 + Math.random() * 89_999_999));
+  }
+
+  beforeAll(async () => {
+    await prisma.branch.deleteMany({ where: { prefix } });
+    const branch = await prisma.branch.create({
+      data: {
+        name: `Prueba ${prefix}`,
+        prefix,
+        address: "—",
+        whatsapp: "900000000",
+      },
+    });
+    ids.branch = branch.id;
+    const equipmentType = await prisma.equipmentType.create({
+      data: { name: `Prueba ${randomUUID()}` },
+    });
+    ids.equipmentType = equipmentType.id;
+    await prisma.user.createMany({
+      data: [
+        {
+          id: ids.admin,
+          name: "Admin Prueba",
+          email: `${ids.admin}@prueba.test`,
+          role: "ADMIN_SUCURSAL",
+          branchId: ids.branch,
+        },
+        {
+          id: ids.technician,
+          name: "Técnico Prueba",
+          email: `${ids.technician}@prueba.test`,
+          role: "TECNICO",
+          branchId: ids.branch,
+        },
+      ],
+    });
+  });
+
+  afterAll(async () => {
+    // Cada prueba limpia sus propios datos.
+    const where = { branchId: ids.branch };
+    await prisma.orderEvent.deleteMany({ where: { order: where } });
+    await prisma.orderPhoto.deleteMany({ where: { order: where } });
+    await prisma.serviceOrder.deleteMany({ where });
+    await prisma.customer.deleteMany({
+      where: { documentNumber: { in: documents } },
+    });
+    await prisma.user.deleteMany({
+      where: { id: { in: [ids.admin, ids.technician] } },
+    });
+    await prisma.equipmentType.deleteMany({ where: { id: ids.equipmentType } });
+    await prisma.branch.deleteMany({ where: { id: ids.branch } });
+    await prisma.$disconnect();
+  });
+
+  it("órdenes simultáneas de la misma sucursal nunca repiten número (HU-04, criterio 2)", async () => {
+    const created = await Promise.all(
+      Array.from({ length: 8 }, () =>
+        repo.createServiceOrder(newOrder(randomDni())),
+      ),
+    );
+    const numbers = created.map((order) => order.number).sort();
+    expect(new Set(numbers).size).toBe(8);
+    expect(numbers).toEqual(
+      Array.from(
+        { length: 8 },
+        (_, i) => `${prefix}-${String(i + 1).padStart(6, "0")}`,
+      ),
+    );
+    const branch = await prisma.branch.findUniqueOrThrow({
+      where: { id: ids.branch },
+      select: { orderCounter: true },
+    });
+    expect(branch.orderCounter).toBe(8);
+  });
+
+  it("un DNI existente reutiliza el cliente y solo actualiza WhatsApp y correo", async () => {
+    const dni = randomDni();
+    await repo.createServiceOrder(newOrder(dni));
+    await repo.createServiceOrder({
+      ...newOrder(dni),
+      customer: {
+        documentType: "DNI",
+        documentNumber: dni,
+        name: "Otro Nombre",
+        whatsapp: "911222333",
+        email: "c@prueba.test",
+      },
+    });
+    const customers = await prisma.customer.findMany({
+      where: { documentNumber: dni },
+    });
+    expect(customers).toHaveLength(1);
+    expect(customers[0]).toMatchObject({
+      name: "Cliente Prueba",
+      whatsapp: "911222333",
+      email: "c@prueba.test",
+    });
+  });
+
+  it("registra un cliente empresa con RUC y razón social", async () => {
+    // RUC de prueba con dígito verificador válido y prefijo de empresa (20).
+    const ruc = "20601030013";
+    await prisma.customer.deleteMany({
+      where: { documentType: "RUC", documentNumber: ruc },
+    });
+    documents.push(ruc);
+    await repo.createServiceOrder({
+      ...newOrder(randomDni()),
+      customer: {
+        documentType: "RUC",
+        documentNumber: ruc,
+        name: "EMPRESA DE PRUEBA S.A.C.",
+        whatsapp: "944555666",
+        email: null,
+      },
+    });
+    const customer = await prisma.customer.findUniqueOrThrow({
+      where: {
+        documentType_documentNumber: {
+          documentType: "RUC",
+          documentNumber: ruc,
+        },
+      },
+    });
+    expect(customer.name).toBe("EMPRESA DE PRUEBA S.A.C.");
+  });
+
+  it("registra la creación en el historial en la misma transacción", async () => {
+    const order = await repo.createServiceOrder(newOrder(randomDni()));
+    const events = await prisma.orderEvent.findMany({
+      where: { orderId: order.id },
+    });
+    expect(events).toEqual([
+      expect.objectContaining({
+        type: "CREATED",
+        actorId: ids.admin,
+        toStatus: "INGRESADO",
+      }),
+    ]);
+  });
+
+  it("asigna el técnico solo si la orden no cambió mientras tanto (HU-10)", async () => {
+    const order = await repo.createServiceOrder(newOrder(randomDni()));
+    const assignment = {
+      orderId: order.id,
+      actorId: ids.admin,
+      expected: { status: "INGRESADO" as const, technicianId: null },
+      technicianId: ids.technician,
+      toStatus: "EN_DIAGNOSTICO" as const,
+      detail: "Técnico asignado: Técnico Prueba.",
+      statusDetail: "Ingresado → En diagnóstico, al asignar el técnico.",
+    };
+    await expect(repo.assignTechnician(assignment)).resolves.toBe(true);
+    // Segunda vez con los datos ya viejos: no se aplica.
+    await expect(repo.assignTechnician(assignment)).resolves.toBe(false);
+
+    const saved = await prisma.serviceOrder.findUniqueOrThrow({
+      where: { id: order.id },
+      select: { status: true, technicianId: true },
+    });
+    expect(saved).toEqual({
+      status: "EN_DIAGNOSTICO",
+      technicianId: ids.technician,
+    });
+    const types = await prisma.orderEvent.findMany({
+      where: { orderId: order.id },
+      orderBy: { createdAt: "asc" },
+      select: { type: true },
+    });
+    expect(types.map((event) => event.type).sort()).toEqual([
+      "CREATED",
+      "STATUS_CHANGED",
+      "TECHNICIAN_ASSIGNED",
+    ]);
+  });
+});

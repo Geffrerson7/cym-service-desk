@@ -1,0 +1,442 @@
+"use client";
+
+import {
+  type ChangeEvent,
+  type ReactNode,
+  useActionState,
+  useRef,
+  useState,
+  useTransition,
+} from "react";
+
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Radio } from "@/components/ui/radio";
+import { Select } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
+import { useFormValidation } from "@/components/ui/use-form-validation";
+import type { ActionResult } from "@/lib/action-result";
+import {
+  CUSTOMER_NAME_LABELS,
+  DOCUMENT_LENGTH,
+  DOCUMENT_TYPE_LABELS,
+  isCompleteDocument,
+} from "@/lib/customer-document";
+import {
+  ACCESSORY_LABELS,
+  ORDER_TYPE_LABELS,
+  PHYSICAL_CONDITION_LABELS,
+} from "@/lib/order-labels";
+import {
+  orderCreateSchema,
+  orderCreateWithBranchSchema,
+} from "@/lib/schemas/order";
+import type { OrderFormOptions } from "@/services/orders";
+
+import { createOrderAction, lookupCustomerAction } from "./actions";
+import { type PickedPhoto, PhotoPicker } from "./photo-picker";
+
+type DocumentType = "DNI" | "RUC";
+
+const EMPTY = {
+  type: "",
+  branchId: "",
+  documentType: "DNI" as DocumentType,
+  documentNumber: "",
+  name: "",
+  whatsapp: "",
+  email: "",
+  equipmentTypeId: "",
+  brand: "",
+  model: "",
+  serialNumber: "",
+  reportedFault: "",
+  accessories: [] as string[],
+  accessoriesOther: "",
+  physicalConditions: [] as string[],
+  physicalNotes: "",
+};
+type Values = typeof EMPTY;
+type TextField = Exclude<
+  keyof Values,
+  "accessories" | "physicalConditions" | "type" | "documentType"
+>;
+/** found = cliente registrado; official = nombre o razón social de RENIEC/SUNAT. */
+type CustomerStatus = "idle" | "searching" | "found" | "official" | "new";
+
+type CreatedOrder = { id: string; number: string };
+
+/** Registrar una orden (HU-04 a HU-07). Se usa dentro de un modal. */
+export function OrderForm({
+  options,
+  onSuccess,
+  onCancel,
+}: {
+  options: OrderFormOptions;
+  onSuccess: (order: CreatedOrder) => void;
+  onCancel: () => void;
+}) {
+  const [values, setValues] = useState<Values>(EMPTY);
+  const [photos, setPhotos] = useState<PickedPhoto[]>([]);
+  const [customerStatus, setCustomerStatus] = useState<CustomerStatus>("idle");
+  const [, startLookup] = useTransition();
+  const latestDocument = useRef("");
+
+  const [state, formAction, isPending] = useActionState<
+    ActionResult<CreatedOrder> | null,
+    FormData
+  >(async (previous, formData) => {
+    // Las fotos viven en el estado (se pueden quitar antes de guardar).
+    formData.delete("photos");
+    for (const photo of photos) formData.append("photos", photo.file);
+    const result = await createOrderAction(previous, formData);
+    if (result.ok) onSuccess(result.data);
+    return result;
+  }, null);
+
+  const needsBranch = options.branches !== null;
+  const { isValid, errorFor, touch } = useFormValidation(
+    needsBranch ? orderCreateWithBranchSchema : orderCreateSchema,
+    values,
+    state && !state.ok ? state.fieldErrors : undefined,
+  );
+
+  function set<K extends keyof Values>(field: K, value: Values[K]) {
+    setValues((current) => ({ ...current, [field]: value }));
+  }
+
+  function bind(field: TextField) {
+    return {
+      id: field,
+      name: field,
+      value: values[field],
+      onChange: (
+        event: ChangeEvent<
+          HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
+        >,
+      ) => set(field, event.target.value),
+      onBlur: () => touch(field),
+      error: errorFor(field),
+      disabled: isPending,
+    };
+  }
+
+  function toggle(
+    field: "accessories" | "physicalConditions",
+    value: string,
+    checked: boolean,
+  ) {
+    setValues((current) => ({
+      ...current,
+      [field]: checked
+        ? [...current[field], value]
+        : current[field].filter((item) => item !== value),
+    }));
+  }
+
+  /**
+   * HU-05, criterio 5: un documento ya registrado completa nombre, WhatsApp y
+   * correo. Si es un cliente nuevo, el servidor busca el nombre (RENIEC) o la
+   * razón social (SUNAT) con Decolecta.
+   */
+  function changeDocument(documentType: DocumentType, documentNumber: string) {
+    const previous = customerStatus;
+    const key = `${documentType}:${documentNumber}`;
+    latestDocument.current = key;
+    setValues((current) => ({
+      ...current,
+      documentType,
+      documentNumber,
+      // Si cambia el documento, los datos que se autocompletaron ya no aplican.
+      ...(previous === "found" ? { name: "", whatsapp: "", email: "" } : {}),
+      ...(previous === "official" ? { name: "" } : {}),
+    }));
+    if (!isCompleteDocument(documentType, documentNumber)) {
+      setCustomerStatus("idle");
+      return;
+    }
+    setCustomerStatus("searching");
+    startLookup(async () => {
+      const result = await lookupCustomerAction(documentType, documentNumber);
+      if (latestDocument.current !== key) return; // llegó tarde: ya cambió
+      const match = result.ok ? result.data : null;
+      if (match?.source === "customer") {
+        setValues((current) => ({
+          ...current,
+          name: match.name,
+          whatsapp: match.whatsapp,
+          email: match.email ?? "",
+        }));
+        setCustomerStatus("found");
+      } else if (match?.source === "official") {
+        setValues((current) => ({ ...current, name: match.name }));
+        setCustomerStatus("official");
+      } else {
+        setCustomerStatus("new");
+      }
+    });
+  }
+
+  const otherChecked = values.accessories.includes("OTHER");
+
+  return (
+    <form action={formAction} className="flex flex-col gap-6" noValidate>
+      <p className="text-sm text-fg-muted">
+        El número de orden y la fecha de ingreso se generan al guardar.
+      </p>
+
+      <Section title="Atención">
+        <fieldset
+          aria-describedby={errorFor("type") ? "type-error" : undefined}
+          className="flex flex-col gap-1.5"
+        >
+          <legend className="mb-1.5 text-sm font-medium text-fg">
+            Tipo de atención
+          </legend>
+          <div className="flex flex-wrap gap-x-6">
+            {(["SERVICE", "WARRANTY"] as const).map((type) => (
+              <Radio
+                key={type}
+                name="type"
+                value={type}
+                checked={values.type === type}
+                onChange={() => {
+                  set("type", type);
+                  touch("type");
+                }}
+                onBlur={() => touch("type")}
+                disabled={isPending}
+              >
+                {ORDER_TYPE_LABELS[type]}
+              </Radio>
+            ))}
+          </div>
+          {errorFor("type") ? (
+            <p id="type-error" className="text-sm text-danger">
+              {errorFor("type")}
+            </p>
+          ) : null}
+        </fieldset>
+
+        {options.branches ? (
+          <Select {...bind("branchId")} label="Sucursal" required>
+            <option value="">Elige la sucursal</option>
+            {options.branches.map((branch) => (
+              <option key={branch.id} value={branch.id}>
+                {branch.name}
+              </option>
+            ))}
+          </Select>
+        ) : (
+          <p className="text-sm text-fg">
+            <span className="text-fg-muted">Sucursal: </span>
+            {options.fixedBranchName}
+          </p>
+        )}
+      </Section>
+
+      <Section title="Cliente">
+        <fieldset>
+          <legend className="text-sm font-medium text-fg">
+            Tipo de documento
+          </legend>
+          <div className="flex flex-wrap gap-x-6">
+            {(["DNI", "RUC"] as const).map((documentType) => (
+              <Radio
+                key={documentType}
+                name="documentType"
+                value={documentType}
+                checked={values.documentType === documentType}
+                onChange={() => changeDocument(documentType, "")}
+                disabled={isPending}
+              >
+                {DOCUMENT_TYPE_LABELS[documentType]}
+              </Radio>
+            ))}
+          </div>
+        </fieldset>
+        <div className="grid gap-4 md:grid-cols-2">
+          <div className="flex flex-col gap-1.5">
+            <Input
+              {...bind("documentNumber")}
+              onChange={(event) =>
+                changeDocument(
+                  values.documentType,
+                  event.target.value
+                    .replace(/\D/g, "")
+                    .slice(0, DOCUMENT_LENGTH[values.documentType]),
+                )
+              }
+              label={values.documentType === "DNI" ? "DNI" : "RUC"}
+              inputMode="numeric"
+              autoComplete="off"
+              required
+              maxLength={DOCUMENT_LENGTH[values.documentType]}
+              aria-describedby="document-status"
+            />
+            <p
+              id="document-status"
+              className="text-sm text-fg-muted"
+              role="status"
+            >
+              {customerStatus === "searching" ? "Buscando cliente…" : null}
+              {customerStatus === "found"
+                ? "Cliente registrado: se completaron sus datos."
+                : null}
+              {customerStatus === "official"
+                ? values.documentType === "DNI"
+                  ? "Cliente nuevo: nombre según RENIEC."
+                  : "Cliente nuevo: razón social según SUNAT."
+                : null}
+              {customerStatus === "new"
+                ? values.documentType === "DNI"
+                  ? "Cliente nuevo: escribe su nombre."
+                  : "Cliente nuevo: escribe la razón social."
+                : null}
+            </p>
+          </div>
+          <Input
+            {...bind("name")}
+            label={CUSTOMER_NAME_LABELS[values.documentType]}
+            autoComplete="off"
+            required
+            maxLength={120}
+            readOnly={
+              customerStatus === "found" || customerStatus === "official"
+            }
+            className="read-only:bg-muted"
+          />
+          <Input
+            {...bind("whatsapp")}
+            label="WhatsApp / celular"
+            type="tel"
+            inputMode="tel"
+            autoComplete="off"
+            required
+          />
+          <Input
+            {...bind("email")}
+            label="Correo (opcional)"
+            type="email"
+            inputMode="email"
+            autoComplete="off"
+          />
+        </div>
+      </Section>
+
+      <Section title="Equipo y falla">
+        <div className="grid gap-4 md:grid-cols-2">
+          <Select {...bind("equipmentTypeId")} label="Tipo de equipo" required>
+            <option value="">Elige el tipo de equipo</option>
+            {options.equipmentTypes.map((type) => (
+              <option key={type.id} value={type.id}>
+                {type.name}
+              </option>
+            ))}
+          </Select>
+          <Input {...bind("brand")} label="Marca (opcional)" maxLength={60} />
+          <Input {...bind("model")} label="Modelo (opcional)" maxLength={60} />
+          <Input
+            {...bind("serialNumber")}
+            label="Número de serie (opcional)"
+            maxLength={60}
+          />
+        </div>
+        <Textarea
+          {...bind("reportedFault")}
+          label="Falla reportada por el cliente"
+          required
+          maxLength={1000}
+        />
+      </Section>
+
+      <Section title="Accesorios y estado físico">
+        <fieldset>
+          <legend className="text-sm font-medium text-fg">Accesorios</legend>
+          <div className="grid grid-cols-2 gap-x-4 sm:grid-cols-4">
+            {Object.entries(ACCESSORY_LABELS).map(([value, label]) => (
+              <Checkbox
+                key={value}
+                name="accessories"
+                value={value}
+                checked={values.accessories.includes(value)}
+                onChange={(event) =>
+                  toggle("accessories", value, event.target.checked)
+                }
+                disabled={isPending}
+              >
+                {label}
+              </Checkbox>
+            ))}
+          </div>
+        </fieldset>
+        {otherChecked ? (
+          <Input
+            {...bind("accessoriesOther")}
+            label="¿Qué otros accesorios?"
+            required
+            maxLength={120}
+          />
+        ) : null}
+
+        <fieldset>
+          <legend className="text-sm font-medium text-fg">Estado físico</legend>
+          <div className="grid grid-cols-2 gap-x-4 sm:grid-cols-3">
+            {Object.entries(PHYSICAL_CONDITION_LABELS).map(([value, label]) => (
+              <Checkbox
+                key={value}
+                name="physicalConditions"
+                value={value}
+                checked={values.physicalConditions.includes(value)}
+                onChange={(event) =>
+                  toggle("physicalConditions", value, event.target.checked)
+                }
+                disabled={isPending}
+              >
+                {label}
+              </Checkbox>
+            ))}
+          </div>
+        </fieldset>
+        <Textarea
+          {...bind("physicalNotes")}
+          label="Observaciones (opcional)"
+          maxLength={500}
+          rows={2}
+        />
+
+        <PhotoPicker
+          photos={photos}
+          onChange={setPhotos}
+          disabled={isPending}
+          error={errorFor("photos")}
+        />
+      </Section>
+
+      {state && !state.ok ? <Alert variant="error">{state.error}</Alert> : null}
+
+      <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+        <Button variant="secondary" onClick={onCancel} disabled={isPending}>
+          Cancelar
+        </Button>
+        <Button
+          type="submit"
+          disabled={isPending || !isValid || customerStatus === "searching"}
+        >
+          {isPending ? "Guardando…" : "Registrar orden"}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="flex flex-col gap-4 border-t border-line pt-5 first-of-type:border-t-0 first-of-type:pt-0">
+      <h3 className="text-base font-semibold text-fg">{title}</h3>
+      {children}
+    </section>
+  );
+}
