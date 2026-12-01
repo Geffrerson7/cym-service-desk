@@ -81,7 +81,7 @@ Las URLs van en **español** (son texto visible); las carpetas que no son URL (g
 - `proxy.ts` solo redirige a `/login` si no hay cookie de sesión; **no** es una barrera de seguridad. Los permisos se validan siempre en `services/`.
 
 ### Resultado de Server Actions y errores
-- Devuelve siempre `ActionResult<T>`: `{ ok: true, data } | { ok: false, error: string }`, con `error` en español, listo para mostrar. Nunca envíes al navegador mensajes internos, stack traces ni errores de Prisma.
+- Devuelve siempre `ActionResult<T>`: `{ ok: true, data } | { ok: false, error: string, fieldErrors? }`, con `error` en español, listo para mostrar. `fieldErrors` (opcional) lleva un mensaje por campo para mostrarlo debajo de cada input; usa `failFromZod` para los errores de Zod. Nunca envíes al navegador mensajes internos, stack traces ni errores de Prisma.
 - Los errores esperados (validación, permisos, reglas de negocio) se devuelven como `{ ok: false }` desde `services/`, sin lanzar excepciones.
 - Los inesperados se capturan en la Server Action, se registran con `console.error` (nombre de la acción e `id` del usuario, **sin** DNI, teléfonos, correos, contraseñas ni tokens) y se responde "Ocurrió un error inesperado. Inténtalo de nuevo.".
 - `redirect()` y `notFound()` lanzan excepciones internas de Next.js: llámalos fuera del `try/catch` o vuelve a lanzarlas.

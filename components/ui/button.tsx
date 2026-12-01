@@ -13,6 +13,14 @@ const VARIANTS: Record<ButtonVariant, string> = {
   ghost: "text-fg-muted hover:bg-muted hover:text-fg",
 };
 
+/** Clases del botón, para reutilizarlas en enlaces (`<Link>`) con aspecto de botón. */
+export function buttonClassName(
+  variant: ButtonVariant = "primary",
+  className?: string,
+): string {
+  return `${BASE} ${VARIANTS[variant]} ${className ?? ""}`;
+}
+
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: ButtonVariant;
 };
@@ -26,7 +34,7 @@ export function Button({
   return (
     <button
       type={type}
-      className={`${BASE} ${VARIANTS[variant]} ${className ?? ""}`}
+      className={buttonClassName(variant, className)}
       {...props}
     />
   );
