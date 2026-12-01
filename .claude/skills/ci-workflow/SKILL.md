@@ -43,6 +43,19 @@ El CI ejecuta exactamente la **definición de terminado** de `AGENTS.md`: si pas
 9. `pnpm test`.
 10. `pnpm build`.
 
+## Scripts requeridos en `package.json`
+
+| Script         | Comando                                                                       |
+| -------------- | ----------------------------------------------------------------------------- |
+| `format`       | `prettier --write .`                                                          |
+| `format:check` | `prettier --check .`                                                          |
+| `lint`         | `eslint`                                                                      |
+| `typecheck`    | `next typegen && tsc --noEmit` (genera primero los tipos de rutas de Next.js) |
+| `test`         | `vitest run`                                                                  |
+| `build`        | `next build`                                                                  |
+
+La definición de terminado de `AGENTS.md` y el CI usan estos nombres. Si cambias uno, actualiza ambos.
+
 ## Reglas de trabajo
 
 - `main` está protegida: solo se fusiona por PR y con el check `CI / verify` en verde. No se usa `--no-verify` ni se omiten pasos para que el CI pase.
