@@ -75,3 +75,9 @@ export const ORDER_EVENT_LABELS: Record<OrderEventType, string> = {
   PAYMENT_RECORDED: "Cobro registrado",
   DELIVERED: "Entrega",
 };
+
+/** Carga de un técnico: "Sin órdenes activas", "1 orden activa", "3 órdenes activas". */
+export function formatActiveOrders(count: number): string {
+  if (count === 0) return "Sin órdenes activas";
+  return count === 1 ? "1 orden activa" : `${count} órdenes activas`;
+}

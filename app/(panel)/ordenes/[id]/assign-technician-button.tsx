@@ -9,11 +9,14 @@ import { Select } from "@/components/ui/select";
 import { useToast } from "@/components/ui/toast";
 import { useFormValidation } from "@/components/ui/use-form-validation";
 import type { ActionResult } from "@/lib/action-result";
+import { formatActiveOrders } from "@/lib/order-labels";
 import { assignTechnicianSchema } from "@/lib/schemas/order";
 
 import { assignTechnicianAction } from "./actions";
 
 type TechnicianChoice = { id: string; name: string };
+/** Técnico elegible con su carga de trabajo (HU-11, criterio 3). */
+type TechnicianOption = TechnicianChoice & { activeOrders: number };
 
 /** "Asignar técnico" / "Cambiar técnico" (HU-10). */
 export function AssignTechnicianButton({
@@ -27,8 +30,8 @@ export function AssignTechnicianButton({
   orderId: string;
   orderNumber: string;
   current: TechnicianChoice | null;
-  /** Técnicos activos de la sucursal de la orden. */
-  technicians: TechnicianChoice[];
+  /** Técnicos activos de la sucursal de la orden, con sus órdenes activas. */
+  technicians: TechnicianOption[];
   /** La orden está en INGRESADO: al asignar pasa a EN_DIAGNOSTICO. */
   willStartDiagnosis: boolean;
   disabled?: boolean;
@@ -102,7 +105,7 @@ function AssignForm({
   onCancel,
 }: {
   orderId: string;
-  technicians: TechnicianChoice[];
+  technicians: TechnicianOption[];
   submitLabel: string;
   onSuccess: (technicianName: string) => void;
   onCancel: () => void;
@@ -142,7 +145,7 @@ function AssignForm({
         <option value="">Elige el técnico</option>
         {technicians.map((technician) => (
           <option key={technician.id} value={technician.id}>
-            {technician.name}
+            {technician.name} — {formatActiveOrders(technician.activeOrders)}
           </option>
         ))}
       </Select>
