@@ -1,16 +1,20 @@
 import type { Metadata } from "next";
+import Form from "next/form";
 import Link from "next/link";
 import { Suspense } from "react";
 import { z } from "zod";
 
 import { NoAccess } from "@/components/panel/no-access";
-import { Button, buttonClassName } from "@/components/ui/button";
+import { buttonClassName } from "@/components/ui/button";
+import { FormSubmitButton } from "@/components/ui/form-submit-button";
 import { Pagination } from "@/components/ui/pagination";
 import { Select } from "@/components/ui/select";
+import { Spinner } from "@/components/ui/spinner";
 import { Table, TBody, Td, Th, THead } from "@/components/ui/table";
 import { formatActiveOrders } from "@/lib/order-labels";
 import { parsePageParam } from "@/lib/pagination";
-import { requireUser } from "@/services/auth";
+import { requireUser, type SessionUser } from "@/services/auth";
+import { technicianScopeFor } from "@/services/authorization";
 import { listBranchOptions } from "@/services/branches";
 import { listTechnicianWorkload } from "@/services/technicians";
 
@@ -36,20 +40,13 @@ async function Technicians({
   searchParams: PageProps<"/tecnicos">["searchParams"];
 }) {
   const [params, user] = await Promise.all([searchParams, requireUser()]);
-  const filters = filtersSchema.parse({ branchId: params.sucursal });
-  const [result, branches] = await Promise.all([
-    listTechnicianWorkload(user, filters, parsePageParam(params.pagina)),
-    // Solo el administrador general (y demo) elige la sucursal (HU-11, criterio 4).
-    listBranchOptions(user),
-  ]);
-  if (!result) return <NoAccess />;
+  if (!technicianScopeFor(user)) return <NoAccess />;
 
-  const technicians = result.items;
+  const filters = filtersSchema.parse({ branchId: params.sucursal });
+  const page = parsePageParam(params.pagina);
+  // Solo el administrador general (y demo) elige la sucursal (HU-11, criterio 4).
+  const branches = await listBranchOptions(user);
   const showBranch = branches !== null;
-  const detailHref = (id: string) =>
-    filters.branchId
-      ? `/tecnicos/${id}?sucursal=${encodeURIComponent(filters.branchId)}`
-      : `/tecnicos/${id}`;
 
   return (
     <div className="flex flex-col gap-6">
@@ -63,8 +60,10 @@ async function Technicians({
       </div>
 
       {branches ? (
-        <form
-          method="get"
+        // <Form> de next/form: filtra sin recargar la página y permite mostrar
+        // el spinner en el botón mientras llegan los resultados.
+        <Form
+          action="/tecnicos"
           className="grid gap-3 rounded-xl border border-line bg-card p-4 sm:grid-cols-[1fr_auto] sm:items-end"
         >
           <Select
@@ -82,93 +81,144 @@ async function Technicians({
             ))}
           </Select>
           <div className="flex gap-2">
-            <Button type="submit" variant="secondary">
+            <FormSubmitButton pendingLabel="Filtrando…">
               Filtrar
-            </Button>
+            </FormSubmitButton>
             {filters.branchId ? (
               <Link href="/tecnicos" className={buttonClassName("ghost")}>
                 Limpiar
               </Link>
             ) : null}
           </div>
-        </form>
+        </Form>
       ) : null}
 
-      {technicians.length === 0 ? (
-        <section className="rounded-2xl border border-line bg-card p-6 text-center">
-          <p className="font-medium text-fg">
-            {showBranch
-              ? "No hay técnicos activos con ese filtro."
-              : "Tu sucursal aún no tiene técnicos activos."}
-          </p>
-        </section>
-      ) : (
-        <>
-          <div className="hidden md:block">
-            <Table>
-              <THead>
-                <tr>
-                  <Th>Técnico</Th>
-                  {showBranch ? <Th>Sucursal</Th> : null}
-                  <Th className="text-right">Órdenes activas</Th>
-                </tr>
-              </THead>
-              <TBody>
-                {technicians.map((technician) => (
-                  <tr key={technician.id} className="hover:bg-muted">
-                    <Td>
-                      <Link
-                        href={detailHref(technician.id)}
-                        className="rounded font-medium text-accent-ink underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card focus-visible:outline-none"
-                      >
-                        {technician.name}
-                      </Link>
-                    </Td>
-                    {showBranch ? (
-                      <Td>{technician.branchName ?? "Sin sucursal"}</Td>
-                    ) : null}
-                    <Td className="text-right font-mono">
-                      {technician.activeOrders}
-                    </Td>
-                  </tr>
-                ))}
-              </TBody>
-            </Table>
-          </div>
-
-          <ul className="flex flex-col gap-3 md:hidden">
-            {technicians.map((technician) => (
-              <li key={technician.id}>
-                <Link
-                  href={detailHref(technician.id)}
-                  className="flex items-center justify-between gap-3 rounded-xl border border-line bg-card p-4 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface focus-visible:outline-none"
-                >
-                  <span className="flex min-w-0 flex-col">
-                    <span className="truncate font-medium text-fg">
-                      {technician.name}
-                    </span>
-                    {showBranch ? (
-                      <span className="text-sm text-fg-muted">
-                        {technician.branchName ?? "Sin sucursal"}
-                      </span>
-                    ) : null}
-                  </span>
-                  <span className="shrink-0 text-sm text-fg-muted">
-                    {formatActiveOrders(technician.activeOrders)}
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-          <Pagination
-            pagination={result.pagination}
-            basePath="/tecnicos"
-            params={{ sucursal: filters.branchId }}
-            itemsLabel="técnicos"
-          />
-        </>
-      )}
+      {/* La key cambia con el filtro y la página: mientras llegan los nuevos
+          resultados se muestra el spinner en lugar de la tabla anterior. */}
+      <Suspense
+        key={`${filters.branchId ?? "todas"}:${page}`}
+        fallback={<TableLoading />}
+      >
+        <TechniciansTable
+          user={user}
+          branchId={filters.branchId}
+          page={page}
+          showBranch={showBranch}
+        />
+      </Suspense>
     </div>
+  );
+}
+
+async function TechniciansTable({
+  user,
+  branchId,
+  page,
+  showBranch,
+}: {
+  user: SessionUser;
+  branchId: string | undefined;
+  page: number;
+  showBranch: boolean;
+}) {
+  const result = await listTechnicianWorkload(user, { branchId }, page);
+  if (!result) return <NoAccess />;
+  const technicians = result.items;
+  const detailHref = (id: string) =>
+    branchId
+      ? `/tecnicos/${id}?sucursal=${encodeURIComponent(branchId)}`
+      : `/tecnicos/${id}`;
+
+  if (technicians.length === 0) {
+    return (
+      <section className="rounded-2xl border border-line bg-card p-6 text-center">
+        <p className="font-medium text-fg">
+          {showBranch
+            ? "No hay técnicos activos con ese filtro."
+            : "Tu sucursal aún no tiene técnicos activos."}
+        </p>
+      </section>
+    );
+  }
+
+  return (
+    <>
+      <div className="hidden md:block">
+        <Table>
+          <THead>
+            <tr>
+              <Th>Técnico</Th>
+              {showBranch ? <Th>Sucursal</Th> : null}
+              <Th className="text-right">Órdenes activas</Th>
+            </tr>
+          </THead>
+          <TBody>
+            {technicians.map((technician) => (
+              <tr key={technician.id} className="hover:bg-muted">
+                <Td>
+                  <Link
+                    href={detailHref(technician.id)}
+                    className="rounded font-medium text-accent-ink underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card focus-visible:outline-none"
+                  >
+                    {technician.name}
+                  </Link>
+                </Td>
+                {showBranch ? (
+                  <Td>{technician.branchName ?? "Sin sucursal"}</Td>
+                ) : null}
+                <Td className="text-right font-mono">
+                  {technician.activeOrders}
+                </Td>
+              </tr>
+            ))}
+          </TBody>
+        </Table>
+      </div>
+
+      <ul className="flex flex-col gap-3 md:hidden">
+        {technicians.map((technician) => (
+          <li key={technician.id}>
+            <Link
+              href={detailHref(technician.id)}
+              className="flex items-center justify-between gap-3 rounded-xl border border-line bg-card p-4 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface focus-visible:outline-none"
+            >
+              <span className="flex min-w-0 flex-col">
+                <span className="truncate font-medium text-fg">
+                  {technician.name}
+                </span>
+                {showBranch ? (
+                  <span className="text-sm text-fg-muted">
+                    {technician.branchName ?? "Sin sucursal"}
+                  </span>
+                ) : null}
+              </span>
+              <span className="shrink-0 text-sm text-fg-muted">
+                {formatActiveOrders(technician.activeOrders)}
+              </span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+      <Pagination
+        pagination={result.pagination}
+        basePath="/tecnicos"
+        params={{ sucursal: branchId }}
+        itemsLabel="técnicos"
+      />
+    </>
+  );
+}
+
+/** Mientras se cargan los técnicos filtrados (o de otra página). */
+function TableLoading() {
+  return (
+    <section
+      role="status"
+      className="flex min-h-48 items-center justify-center gap-2 rounded-xl border border-line bg-card p-6 text-sm text-fg-muted"
+    >
+      <Spinner className="size-5" />
+      Cargando técnicos…
+    </section>
   );
 }
 
