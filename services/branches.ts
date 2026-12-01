@@ -38,6 +38,16 @@ export async function listBranches(
   }));
 }
 
+export type BranchOption = { id: string; name: string; isActive: boolean };
+
+/** Sucursales para selectores y filtros. null si el usuario no puede verlas. */
+export async function listBranchOptions(
+  user: SessionUser,
+): Promise<BranchOption[] | null> {
+  if (!canViewGlobalSettings(user.role)) return null;
+  return branchRepository.listBranchOptions();
+}
+
 export type BranchDetail = {
   id: string;
   name: string;

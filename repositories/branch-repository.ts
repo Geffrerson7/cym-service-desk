@@ -16,6 +16,14 @@ export function listBranchesWithStaffCount() {
   });
 }
 
+/** Sucursales para selectores y filtros (activas primero). */
+export function listBranchOptions() {
+  return prisma.branch.findMany({
+    orderBy: [{ isActive: "desc" }, { name: "asc" }],
+    select: { id: true, name: true, isActive: true },
+  });
+}
+
 export function findBranchById(id: string) {
   return prisma.branch.findUnique({
     where: { id },

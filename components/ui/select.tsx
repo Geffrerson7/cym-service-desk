@@ -1,0 +1,44 @@
+import type { SelectHTMLAttributes } from "react";
+
+type SelectProps = SelectHTMLAttributes<HTMLSelectElement> & {
+  id: string;
+  label: string;
+  /** Mensaje de error en español; se muestra debajo y se enlaza con aria-describedby. */
+  error?: string;
+};
+
+export function Select({
+  id,
+  label,
+  error,
+  className,
+  children,
+  "aria-describedby": describedBy,
+  ...props
+}: SelectProps) {
+  const errorId = `${id}-error`;
+  const ariaDescribedBy =
+    [describedBy, error ? errorId : undefined].filter(Boolean).join(" ") ||
+    undefined;
+  return (
+    <div className="flex flex-col gap-1.5">
+      <label htmlFor={id} className="text-sm font-medium text-fg">
+        {label}
+      </label>
+      <select
+        id={id}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={ariaDescribedBy}
+        className={`min-h-11 rounded-lg border border-line bg-card px-3 text-fg focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface focus-visible:outline-none disabled:bg-muted aria-invalid:border-danger ${className ?? ""}`}
+        {...props}
+      >
+        {children}
+      </select>
+      {error ? (
+        <p id={errorId} className="text-sm text-danger">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
