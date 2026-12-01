@@ -1,20 +1,23 @@
 import type { Metadata } from "next";
+import Form from "next/form";
 import Link from "next/link";
 import { Suspense } from "react";
 
 import { OrderStatusBadge } from "@/components/order-status-badge";
 import { NoAccess } from "@/components/panel/no-access";
-import { Button, buttonClassName } from "@/components/ui/button";
+import { buttonClassName } from "@/components/ui/button";
+import { FormSubmitButton } from "@/components/ui/form-submit-button";
 import { Input } from "@/components/ui/input";
 import { Pagination } from "@/components/ui/pagination";
 import { Select } from "@/components/ui/select";
 import { Table, TBody, Td, Th, THead } from "@/components/ui/table";
+import { TableLoading } from "@/components/ui/table-loading";
 import { formatLimaDate } from "@/lib/dates";
 import { ORDER_TYPE_LABELS } from "@/lib/order-labels";
 import { ORDER_STATUS_LIST, orderStatusLabel } from "@/lib/order-status";
 import { parsePageParam } from "@/lib/pagination";
-import { orderFiltersSchema } from "@/lib/schemas/order";
-import { requireUser } from "@/services/auth";
+import { type OrderFilters, orderFiltersSchema } from "@/lib/schemas/order";
+import { requireUser, type SessionUser } from "@/services/auth";
 import { listBranchOptions } from "@/services/branches";
 import {
   getOrderFormOptions,
@@ -48,29 +51,18 @@ async function Orders({
     type: params.tipo,
     branchId: params.sucursal,
   });
-  const [result, formOptions, branches] = await Promise.all([
-    listOrders(user, filters, parsePageParam(params.pagina)),
+  const page = parsePageParam(params.pagina);
+  const [formOptions, branches] = await Promise.all([
     getOrderFormOptions(user),
     listBranchOptions(user),
   ]);
-  if (!result) return <NoAccess />;
 
-  const orders = result.items;
   const isTechnician = user.role === "TECNICO";
   const isFiltered = Boolean(
     filters.query || filters.status || filters.type || filters.branchId,
   );
-  const listParams = listQueryParams(filters, result.pagination.page);
-  // Al volver del detalle se conservan la búsqueda, los filtros y la página.
-  const back = new URLSearchParams(
-    Object.entries(listParams).filter(
-      (entry): entry is [string, string] => entry[1] !== undefined,
-    ),
-  ).toString();
-  const detailHref = (id: string) =>
-    back
-      ? `/ordenes/${id}?volver=${encodeURIComponent(back)}`
-      : `/ordenes/${id}`;
+  // Cambia con cada búsqueda, filtro o página: muestra el spinner de la tabla.
+  const resultsKey = JSON.stringify({ ...filters, page });
 
   return (
     <div className="flex flex-col gap-6">
@@ -100,8 +92,13 @@ async function Orders({
         </section>
       ) : null}
 
-      <form
-        method="get"
+      {/* <Form> de next/form: busca sin recargar la página y permite mostrar
+          el spinner en el botón mientras llegan los resultados. */}
+      <Form
+        // key: al cambiar los filtros (por ejemplo, con "Limpiar") el formulario
+        // se vuelve a montar y sus campos toman los valores de la URL.
+        key={JSON.stringify(filters)}
+        action="/ordenes"
         className={`grid gap-3 rounded-xl border border-line bg-card p-4 sm:items-end ${
           branches
             ? "sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_1fr_auto]"
@@ -157,91 +154,126 @@ async function Orders({
           </Select>
         ) : null}
         <div className="flex gap-2">
-          <Button type="submit" variant="secondary">
-            Buscar
-          </Button>
+          <FormSubmitButton pendingLabel="Buscando…">Buscar</FormSubmitButton>
           {isFiltered ? (
             <Link href="/ordenes" className={buttonClassName("ghost")}>
               Limpiar
             </Link>
           ) : null}
         </div>
-      </form>
+      </Form>
 
-      {orders.length === 0 ? (
-        <section className="rounded-2xl border border-line bg-card p-6 text-center">
-          <p className="font-medium text-fg">
-            {isFiltered
-              ? "No se encontraron órdenes"
-              : isTechnician
-                ? "Aún no tienes órdenes asignadas."
-                : "Aún no hay órdenes registradas."}
-          </p>
-        </section>
-      ) : (
-        <>
-          <div className="hidden md:block">
-            <Table>
-              <THead>
-                <tr>
-                  <Th>N.° de orden</Th>
-                  <Th>Fecha</Th>
-                  <Th>Sucursal</Th>
-                  <Th>Cliente</Th>
-                  <Th>Equipo</Th>
-                  <Th>Atención</Th>
-                  <Th>Estado</Th>
-                  <Th>Técnico</Th>
-                </tr>
-              </THead>
-              <TBody>
-                {orders.map((order) => (
-                  <tr key={order.id} className="hover:bg-muted">
-                    <Td>
-                      <Link
-                        href={detailHref(order.id)}
-                        className="rounded font-mono font-medium text-accent-ink underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card focus-visible:outline-none"
-                      >
-                        {order.number}
-                      </Link>
-                    </Td>
-                    <Td className="whitespace-nowrap text-fg-muted">
-                      {formatLimaDate(order.receivedAt)}
-                    </Td>
-                    <Td>{order.branchName}</Td>
-                    <Td>{order.customerName}</Td>
-                    <Td>{order.equipmentTypeName}</Td>
-                    <Td>{ORDER_TYPE_LABELS[order.type]}</Td>
-                    <Td>
-                      <OrderStatusBadge status={order.status} />
-                    </Td>
-                    <Td className={order.technicianName ? "" : "text-fg-muted"}>
-                      {order.technicianName ?? "Sin asignar"}
-                    </Td>
-                  </tr>
-                ))}
-              </TBody>
-            </Table>
-          </div>
-
-          <ul className="flex flex-col gap-3 md:hidden">
-            {orders.map((order) => (
-              <OrderCard
-                key={order.id}
-                order={order}
-                href={detailHref(order.id)}
-              />
-            ))}
-          </ul>
-          <Pagination
-            pagination={result.pagination}
-            basePath="/ordenes"
-            params={listQueryParams(filters, 1)}
-            itemsLabel="órdenes"
-          />
-        </>
-      )}
+      <Suspense
+        key={resultsKey}
+        fallback={<TableLoading label="Cargando órdenes…" />}
+      >
+        <OrdersTable
+          user={user}
+          filters={filters}
+          page={page}
+          isFiltered={isFiltered}
+        />
+      </Suspense>
     </div>
+  );
+}
+
+async function OrdersTable({
+  user,
+  filters,
+  page,
+  isFiltered,
+}: {
+  user: SessionUser;
+  filters: OrderFilters;
+  page: number;
+  isFiltered: boolean;
+}) {
+  const result = await listOrders(user, filters, page);
+  if (!result) return <NoAccess />;
+
+  const orders = result.items;
+  const isTechnician = user.role === "TECNICO";
+  const listParams = listQueryParams(filters, result.pagination.page);
+  // Al volver del detalle se conservan la búsqueda, los filtros y la página.
+  const back = new URLSearchParams(
+    Object.entries(listParams).filter(
+      (entry): entry is [string, string] => entry[1] !== undefined,
+    ),
+  ).toString();
+  const detailHref = (id: string) =>
+    back
+      ? `/ordenes/${id}?volver=${encodeURIComponent(back)}`
+      : `/ordenes/${id}`;
+
+  return orders.length === 0 ? (
+    <section className="rounded-2xl border border-line bg-card p-6 text-center">
+      <p className="font-medium text-fg">
+        {isFiltered
+          ? "No se encontraron órdenes"
+          : isTechnician
+            ? "Aún no tienes órdenes asignadas."
+            : "Aún no hay órdenes registradas."}
+      </p>
+    </section>
+  ) : (
+    <>
+      <div className="hidden md:block">
+        <Table>
+          <THead>
+            <tr>
+              <Th>N.° de orden</Th>
+              <Th>Fecha</Th>
+              <Th>Sucursal</Th>
+              <Th>Cliente</Th>
+              <Th>Equipo</Th>
+              <Th>Atención</Th>
+              <Th>Estado</Th>
+              <Th>Técnico</Th>
+            </tr>
+          </THead>
+          <TBody>
+            {orders.map((order) => (
+              <tr key={order.id} className="hover:bg-muted">
+                <Td>
+                  <Link
+                    href={detailHref(order.id)}
+                    className="rounded font-mono font-medium text-accent-ink underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card focus-visible:outline-none"
+                  >
+                    {order.number}
+                  </Link>
+                </Td>
+                <Td className="whitespace-nowrap text-fg-muted">
+                  {formatLimaDate(order.receivedAt)}
+                </Td>
+                <Td>{order.branchName}</Td>
+                <Td>{order.customerName}</Td>
+                <Td>{order.equipmentTypeName}</Td>
+                <Td>{ORDER_TYPE_LABELS[order.type]}</Td>
+                <Td>
+                  <OrderStatusBadge status={order.status} />
+                </Td>
+                <Td className={order.technicianName ? "" : "text-fg-muted"}>
+                  {order.technicianName ?? "Sin asignar"}
+                </Td>
+              </tr>
+            ))}
+          </TBody>
+        </Table>
+      </div>
+
+      <ul className="flex flex-col gap-3 md:hidden">
+        {orders.map((order) => (
+          <OrderCard key={order.id} order={order} href={detailHref(order.id)} />
+        ))}
+      </ul>
+      <Pagination
+        pagination={result.pagination}
+        basePath="/ordenes"
+        params={listQueryParams(filters, 1)}
+        itemsLabel="órdenes"
+      />
+    </>
   );
 }
 

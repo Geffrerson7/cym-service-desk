@@ -1,18 +1,21 @@
 import type { Metadata } from "next";
+import Form from "next/form";
 import Link from "next/link";
 import { Suspense } from "react";
 
 import { ConfirmActionButton } from "@/components/panel/confirm-action-button";
 import { NoAccess } from "@/components/panel/no-access";
 import { StatusPill } from "@/components/panel/status-pill";
-import { Button, buttonClassName } from "@/components/ui/button";
+import { buttonClassName } from "@/components/ui/button";
+import { FormSubmitButton } from "@/components/ui/form-submit-button";
 import { Select } from "@/components/ui/select";
 import { Pagination } from "@/components/ui/pagination";
 import { Table, TBody, Td, Th, THead } from "@/components/ui/table";
+import { TableLoading } from "@/components/ui/table-loading";
 import { parsePageParam } from "@/lib/pagination";
 import { ROLE_LABELS } from "@/lib/roles";
-import { staffFiltersSchema } from "@/lib/schemas/staff";
-import { requireUser } from "@/services/auth";
+import { type StaffFilters, staffFiltersSchema } from "@/lib/schemas/staff";
+import { requireUser, type SessionUser } from "@/services/auth";
 import { listBranchOptions } from "@/services/branches";
 import { listStaff, type StaffListItem } from "@/services/staff";
 
@@ -48,12 +51,9 @@ async function Staff({
     branchId: params.sucursal,
     role: params.rol,
   });
-  const [result, branches] = await Promise.all([
-    listStaff(user, filters, parsePageParam(params.pagina)),
-    listBranchOptions(user),
-  ]);
-  if (!result || !branches) return <NoAccess />;
-  const staff = result.items;
+  const page = parsePageParam(params.pagina);
+  const branches = await listBranchOptions(user);
+  if (!branches) return <NoAccess />;
   const readOnly = user.role === "DEMO";
   const isFiltered = Boolean(filters.branchId || filters.role);
   const activeBranches = branches
@@ -87,8 +87,13 @@ async function Staff({
         </section>
       ) : null}
 
-      <form
-        method="get"
+      {/* <Form> de next/form: filtra sin recargar la página y permite mostrar
+          el spinner en el botón mientras llegan los resultados. */}
+      <Form
+        // key: al cambiar los filtros (por ejemplo, con "Limpiar") el formulario
+        // se vuelve a montar y sus campos toman los valores de la URL.
+        key={JSON.stringify(filters)}
+        action="/configuracion/personal"
         className="grid gap-3 rounded-xl border border-line bg-card p-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end"
       >
         <Select
@@ -116,9 +121,7 @@ async function Staff({
           <option value="TECNICO">{ROLE_LABELS.TECNICO}</option>
         </Select>
         <div className="flex gap-2">
-          <Button type="submit" variant="secondary">
-            Filtrar
-          </Button>
+          <FormSubmitButton pendingLabel="Filtrando…">Filtrar</FormSubmitButton>
           {isFiltered ? (
             <Link
               href="/configuracion/personal"
@@ -128,96 +131,132 @@ async function Staff({
             </Link>
           ) : null}
         </div>
-      </form>
+      </Form>
 
-      {staff.length === 0 ? (
-        <section className="rounded-2xl border border-line bg-card p-6 text-center">
-          <p className="font-medium text-fg">
-            {isFiltered
-              ? "No hay personal con esos filtros."
-              : "Aún no hay cuentas del personal."}
-          </p>
-        </section>
-      ) : (
-        <>
-          <div className="hidden md:block">
-            <Table>
-              <THead>
-                <tr>
-                  <Th>Nombre</Th>
-                  <Th>Correo</Th>
-                  <Th>Rol</Th>
-                  <Th>Sucursal</Th>
-                  <Th>Estado</Th>
-                  <Th>
-                    <span className="sr-only">Acciones</span>
-                  </Th>
-                </tr>
-              </THead>
-              <TBody>
-                {staff.map((member) => (
-                  <tr key={member.id} className="hover:bg-muted">
-                    <Td className="font-medium">{member.name}</Td>
-                    <Td className="text-fg-muted">{member.email}</Td>
-                    <Td>{ROLE_LABELS[member.role]}</Td>
-                    <Td>{member.branchName ?? "Sin sucursal"}</Td>
-                    <Td>
-                      <StatusPill
-                        active={member.isActive}
-                        activeLabel="Activo"
-                        inactiveLabel="Desactivado"
-                      />
-                    </Td>
-                    <Td>
-                      <StaffActions
-                        member={member}
-                        branches={activeBranches}
-                        readOnly={readOnly}
-                        iconOnly
-                      />
-                    </Td>
-                  </tr>
-                ))}
-              </TBody>
-            </Table>
-          </div>
+      {/* La key cambia con los filtros y la página: mientras llegan los nuevos
+          resultados se muestra el spinner en lugar de la tabla anterior. */}
+      <Suspense
+        key={JSON.stringify({ ...filters, page })}
+        fallback={<TableLoading label="Cargando personal…" />}
+      >
+        <StaffTable
+          user={user}
+          filters={filters}
+          page={page}
+          isFiltered={isFiltered}
+          branches={activeBranches}
+          readOnly={readOnly}
+        />
+      </Suspense>
+    </div>
+  );
+}
 
-          <ul className="flex flex-col gap-3 md:hidden">
+async function StaffTable({
+  user,
+  filters,
+  page,
+  isFiltered,
+  branches: activeBranches,
+  readOnly,
+}: {
+  user: SessionUser;
+  filters: StaffFilters;
+  page: number;
+  isFiltered: boolean;
+  /** Sucursales activas, para "Cambiar sucursal". */
+  branches: BranchChoice[];
+  readOnly: boolean;
+}) {
+  const result = await listStaff(user, filters, page);
+  if (!result) return <NoAccess />;
+  const staff = result.items;
+
+  return staff.length === 0 ? (
+    <section className="rounded-2xl border border-line bg-card p-6 text-center">
+      <p className="font-medium text-fg">
+        {isFiltered
+          ? "No hay personal con esos filtros."
+          : "Aún no hay cuentas del personal."}
+      </p>
+    </section>
+  ) : (
+    <>
+      <div className="hidden md:block">
+        <Table>
+          <THead>
+            <tr>
+              <Th>Nombre</Th>
+              <Th>Correo</Th>
+              <Th>Rol</Th>
+              <Th>Sucursal</Th>
+              <Th>Estado</Th>
+              <Th>
+                <span className="sr-only">Acciones</span>
+              </Th>
+            </tr>
+          </THead>
+          <TBody>
             {staff.map((member) => (
-              <li
-                key={member.id}
-                className="flex flex-col gap-1 rounded-xl border border-line bg-card p-4"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-medium text-fg">{member.name}</span>
+              <tr key={member.id} className="hover:bg-muted">
+                <Td className="font-medium">{member.name}</Td>
+                <Td className="text-fg-muted">{member.email}</Td>
+                <Td>{ROLE_LABELS[member.role]}</Td>
+                <Td>{member.branchName ?? "Sin sucursal"}</Td>
+                <Td>
                   <StatusPill
                     active={member.isActive}
                     activeLabel="Activo"
                     inactiveLabel="Desactivado"
                   />
-                </div>
-                <p className="text-sm text-fg-muted">{member.email}</p>
-                <p className="mb-2 text-sm text-fg-muted">
-                  {ROLE_LABELS[member.role]} ·{" "}
-                  {member.branchName ?? "Sin sucursal"}
-                </p>
-                <StaffActions
-                  member={member}
-                  branches={activeBranches}
-                  readOnly={readOnly}
-                />
-              </li>
+                </Td>
+                <Td>
+                  <StaffActions
+                    member={member}
+                    branches={activeBranches}
+                    readOnly={readOnly}
+                    iconOnly
+                  />
+                </Td>
+              </tr>
             ))}
-          </ul>
-          <Pagination
-            pagination={result.pagination}
-            basePath="/configuracion/personal"
-            params={{ sucursal: filters.branchId, rol: filters.role }}
-            itemsLabel="personas"
-          />
-        </>
-      )}
-    </div>
+          </TBody>
+        </Table>
+      </div>
+
+      <ul className="flex flex-col gap-3 md:hidden">
+        {staff.map((member) => (
+          <li
+            key={member.id}
+            className="flex flex-col gap-1 rounded-xl border border-line bg-card p-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-medium text-fg">{member.name}</span>
+              <StatusPill
+                active={member.isActive}
+                activeLabel="Activo"
+                inactiveLabel="Desactivado"
+              />
+            </div>
+            <p className="text-sm text-fg-muted">{member.email}</p>
+            <p className="mb-2 text-sm text-fg-muted">
+              {ROLE_LABELS[member.role]} · {member.branchName ?? "Sin sucursal"}
+            </p>
+            <StaffActions
+              member={member}
+              branches={activeBranches}
+              readOnly={readOnly}
+            />
+          </li>
+        ))}
+      </ul>
+      <Pagination
+        pagination={result.pagination}
+        basePath="/configuracion/personal"
+        params={{ sucursal: filters.branchId, rol: filters.role }}
+        itemsLabel="personas"
+      />
+    </>
   );
 }
 

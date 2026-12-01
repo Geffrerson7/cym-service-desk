@@ -9,8 +9,8 @@ import { buttonClassName } from "@/components/ui/button";
 import { FormSubmitButton } from "@/components/ui/form-submit-button";
 import { Pagination } from "@/components/ui/pagination";
 import { Select } from "@/components/ui/select";
-import { Spinner } from "@/components/ui/spinner";
 import { Table, TBody, Td, Th, THead } from "@/components/ui/table";
+import { TableLoading } from "@/components/ui/table-loading";
 import { formatActiveOrders } from "@/lib/order-labels";
 import { parsePageParam } from "@/lib/pagination";
 import { requireUser, type SessionUser } from "@/services/auth";
@@ -63,6 +63,9 @@ async function Technicians({
         // <Form> de next/form: filtra sin recargar la página y permite mostrar
         // el spinner en el botón mientras llegan los resultados.
         <Form
+          // key: al cambiar el filtro (por ejemplo, con "Limpiar") el formulario
+          // se vuelve a montar y el campo toma el valor de la URL.
+          key={filters.branchId ?? "todas"}
           action="/tecnicos"
           className="grid gap-3 rounded-xl border border-line bg-card p-4 sm:grid-cols-[1fr_auto] sm:items-end"
         >
@@ -97,7 +100,7 @@ async function Technicians({
           resultados se muestra el spinner en lugar de la tabla anterior. */}
       <Suspense
         key={`${filters.branchId ?? "todas"}:${page}`}
-        fallback={<TableLoading />}
+        fallback={<TableLoading label="Cargando técnicos…" />}
       >
         <TechniciansTable
           user={user}
@@ -206,19 +209,6 @@ async function TechniciansTable({
         itemsLabel="técnicos"
       />
     </>
-  );
-}
-
-/** Mientras se cargan los técnicos filtrados (o de otra página). */
-function TableLoading() {
-  return (
-    <section
-      role="status"
-      className="flex min-h-48 items-center justify-center gap-2 rounded-xl border border-line bg-card p-6 text-sm text-fg-muted"
-    >
-      <Spinner className="size-5" />
-      Cargando técnicos…
-    </section>
   );
 }
 
