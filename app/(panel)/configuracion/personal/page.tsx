@@ -17,7 +17,12 @@ import { listBranchOptions } from "@/services/branches";
 import { listStaff, type StaffListItem } from "@/services/staff";
 
 import { setStaffActiveAction } from "./actions";
-import { ChangeStaffBranchButton, CreateStaffButton } from "./staff-dialogs";
+import {
+  ChangeStaffBranchButton,
+  CreateStaffButton,
+  EditStaffButton,
+  ResetPasswordButton,
+} from "./staff-dialogs";
 import type { BranchChoice } from "./staff-form";
 
 export const metadata: Metadata = { title: "Personal" };
@@ -232,6 +237,16 @@ function StaffActions({
     <div
       className={iconOnly ? "flex justify-end gap-1" : "flex flex-wrap gap-2"}
     >
+      <EditStaffButton
+        member={member}
+        disabled={readOnly}
+        iconOnly={iconOnly}
+      />
+      <ResetPasswordButton
+        member={member}
+        disabled={readOnly}
+        iconOnly={iconOnly}
+      />
       <ChangeStaffBranchButton
         member={member}
         branches={branches.filter((branch) => branch.id !== member.branchId)}

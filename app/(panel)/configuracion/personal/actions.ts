@@ -10,12 +10,19 @@ import {
   SESSION_EXPIRED,
   UNEXPECTED_ERROR,
 } from "@/lib/action-result";
-import { staffBranchSchema, staffCreateSchema } from "@/lib/schemas/staff";
+import {
+  staffBranchSchema,
+  staffCreateSchema,
+  staffPasswordSchema,
+  staffUpdateSchema,
+} from "@/lib/schemas/staff";
 import { getCurrentUser } from "@/services/auth";
 import {
   changeStaffBranch,
   createStaffAccount,
+  resetStaffPassword,
   setStaffActive,
+  updateStaffAccount,
 } from "@/services/staff";
 
 // Los formularios viven en modales: al guardar se refresca la página (refresh)
@@ -53,6 +60,58 @@ export async function createStaffAction(
     return fail(UNEXPECTED_ERROR);
   }
   refresh();
+  return ok(null);
+}
+
+/** Edita nombre, correo y rol de una cuenta del personal. */
+export async function updateStaffAction(
+  id: string,
+  _previous: ActionResult<null> | null,
+  formData: FormData,
+): Promise<ActionResult<null>> {
+  const user = await getCurrentUser();
+  if (!user) return fail(SESSION_EXPIRED);
+
+  const parsed = staffUpdateSchema.safeParse({
+    name: formData.get("name"),
+    email: formData.get("email"),
+    role: formData.get("role"),
+  });
+  if (!parsed.success) return failFromZod(parsed.error);
+
+  try {
+    const result = await updateStaffAccount(user, id, parsed.data);
+    if (!result.ok) return result;
+  } catch (error) {
+    logUnexpected("updateStaffAction", user.id, error);
+    return fail(UNEXPECTED_ERROR);
+  }
+  refresh();
+  return ok(null);
+}
+
+/** Restablece la contraseña de una cuenta y cierra sus sesiones. */
+export async function resetStaffPasswordAction(
+  id: string,
+  _previous: ActionResult<null> | null,
+  formData: FormData,
+): Promise<ActionResult<null>> {
+  const user = await getCurrentUser();
+  if (!user) return fail(SESSION_EXPIRED);
+
+  const parsed = staffPasswordSchema.safeParse({
+    password: formData.get("password"),
+  });
+  if (!parsed.success) return failFromZod(parsed.error);
+
+  try {
+    const result = await resetStaffPassword(user, id, parsed.data.password);
+    if (!result.ok) return result;
+  } catch (error) {
+    // Nunca se registra la contraseña.
+    logUnexpected("resetStaffPasswordAction", user.id, error);
+    return fail(UNEXPECTED_ERROR);
+  }
   return ok(null);
 }
 

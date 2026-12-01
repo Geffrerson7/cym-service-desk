@@ -52,11 +52,24 @@ export function SwapIcon({ className }: IconProps) {
   );
 }
 
+/** Restablecer contraseña */
+export function KeyIcon({ className }: IconProps) {
+  return (
+    <svg className={className} {...svgProps}>
+      <circle cx="7.5" cy="15.5" r="4.5" />
+      <path d="m10.7 12.3 9.3-9.3" />
+      <path d="m16 7 3 3" />
+      <path d="m18 5 2 2" />
+    </svg>
+  );
+}
+
 export const ACTION_ICONS = {
   edit: PencilIcon,
   deactivate: BanIcon,
   reactivate: RestoreIcon,
   "change-branch": SwapIcon,
+  "reset-password": KeyIcon,
 } as const;
 
 export type ActionIconName = keyof typeof ACTION_ICONS;

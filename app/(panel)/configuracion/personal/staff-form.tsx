@@ -8,9 +8,20 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { useFormValidation } from "@/components/ui/use-form-validation";
 import type { ActionResult } from "@/lib/action-result";
-import { staffBranchSchema, staffCreateSchema } from "@/lib/schemas/staff";
+import {
+  staffBranchSchema,
+  staffCreateSchema,
+  staffPasswordSchema,
+  type StaffRole,
+  staffUpdateSchema,
+} from "@/lib/schemas/staff";
 
-import { changeStaffBranchAction, createStaffAction } from "./actions";
+import {
+  changeStaffBranchAction,
+  createStaffAction,
+  resetStaffPasswordAction,
+  updateStaffAction,
+} from "./actions";
 
 export type BranchChoice = { id: string; name: string };
 
@@ -143,6 +154,135 @@ export function StaffForm({
         isPending={isPending}
         canSubmit={isValid}
         submitLabel="Crear cuenta"
+        onCancel={onCancel}
+      />
+    </form>
+  );
+}
+
+/** Editar nombre, correo y rol de una cuenta. Se usa en un modal. */
+export function EditStaffForm({
+  member,
+  onSuccess,
+  onCancel,
+}: {
+  member: { id: string; name: string; email: string; role: StaffRole };
+  onSuccess: () => void;
+  onCancel: () => void;
+}) {
+  const [state, formAction, isPending] = useModalAction(
+    updateStaffAction.bind(null, member.id),
+    onSuccess,
+  );
+  const [values, setValues] = useState({
+    name: member.name,
+    email: member.email,
+    role: member.role as string,
+  });
+  const { isValid, errorFor, touch } = useFormValidation(
+    staffUpdateSchema,
+    values,
+    state && !state.ok ? state.fieldErrors : undefined,
+  );
+  const unchanged =
+    values.name.trim() === member.name &&
+    values.email.trim().toLowerCase() === member.email &&
+    values.role === member.role;
+
+  function bind(field: keyof typeof values) {
+    return {
+      id: `edit-${field}`,
+      name: field,
+      value: values[field],
+      onChange: (event: ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
+        setValues((current) => ({ ...current, [field]: event.target.value })),
+      onBlur: () => touch(field),
+      error: errorFor(field),
+      disabled: isPending,
+    };
+  }
+
+  return (
+    <form action={formAction} className="flex flex-col gap-5" noValidate>
+      <Input {...bind("name")} label="Nombre" required maxLength={80} />
+      <div className="flex flex-col gap-1.5">
+        <Input
+          {...bind("email")}
+          label="Correo"
+          type="email"
+          inputMode="email"
+          autoComplete="off"
+          required
+          aria-describedby="edit-email-help"
+        />
+        <p id="edit-email-help" className="text-sm text-fg-muted">
+          Es el usuario con el que inicia sesión.
+        </p>
+      </div>
+      <Select {...bind("role")} label="Rol" required>
+        <option value="ADMIN_SUCURSAL">Administrador de sucursal</option>
+        <option value="TECNICO">Técnico</option>
+      </Select>
+      <FormError state={state} />
+      <FormButtons
+        isPending={isPending}
+        canSubmit={isValid && !unchanged}
+        submitLabel="Guardar cambios"
+        onCancel={onCancel}
+      />
+    </form>
+  );
+}
+
+/** Restablecer la contraseña de una cuenta. Se usa en un modal. */
+export function ResetPasswordForm({
+  memberId,
+  onSuccess,
+  onCancel,
+}: {
+  memberId: string;
+  onSuccess: () => void;
+  onCancel: () => void;
+}) {
+  const [state, formAction, isPending] = useModalAction(
+    resetStaffPasswordAction.bind(null, memberId),
+    onSuccess,
+  );
+  const [password, setPassword] = useState("");
+  const { isValid, errorFor, touch } = useFormValidation(
+    staffPasswordSchema,
+    { password },
+    state && !state.ok ? state.fieldErrors : undefined,
+  );
+  const fieldError = errorFor("password");
+
+  return (
+    <form action={formAction} className="flex flex-col gap-5" noValidate>
+      <div className="flex flex-col gap-1.5">
+        <Input
+          id="reset-password"
+          name="password"
+          label="Nueva contraseña"
+          type="password"
+          autoComplete="new-password"
+          required
+          minLength={8}
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+          onBlur={() => touch("password")}
+          error={fieldError}
+          disabled={isPending}
+          aria-describedby="reset-password-help"
+        />
+        <p id="reset-password-help" className="text-sm text-fg-muted">
+          Al menos 8 caracteres. Entrégala a la persona por un medio seguro.
+        </p>
+      </div>
+      {fieldError ? null : <FormError state={state} />}
+      <FormButtons
+        isPending={isPending}
+        canSubmit={isValid}
+        submitLabel="Restablecer contraseña"
         onCancel={onCancel}
       />
     </form>
