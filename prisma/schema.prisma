@@ -130,6 +130,8 @@ enum OrderEventType {
   QUOTE_APPROVED
   QUOTE_REJECTED
   SETTLEMENT_RECORDED
+  /// Ajuste de la tarifa de diagnóstico o de gestión de esta orden (con motivo).
+  TARIFF_ADJUSTED
   PAYMENT_RECORDED
   DELIVERED
 }
@@ -356,6 +358,12 @@ model ServiceOrder {
   creditNoteType    CreditNoteType?
   creditNoteProduct String?
   creditNoteAmount  Decimal?        @db.Decimal(10, 2)
+
+  // Ajuste de tarifas solo para esta orden (ADMIN_SUCURSAL o ADMIN_GENERAL, con motivo en el historial).
+  /// Null = se usa la tarifa mínima de diagnóstico global.
+  diagnosisFeeOverride  Decimal? @db.Decimal(10, 2)
+  /// Null = se usa el monto de gestión global.
+  managementFeeOverride Decimal? @db.Decimal(10, 2)
 
   // Entrega y cobro
   deliveredAt      DateTime?
