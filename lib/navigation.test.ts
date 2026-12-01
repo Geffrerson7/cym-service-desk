@@ -1,0 +1,39 @@
+import { describe, expect, it } from "vitest";
+
+import { getNavigation } from "@/lib/navigation";
+
+const hrefs = (role: Parameters<typeof getNavigation>[0]) =>
+  getNavigation(role).map((item) => item.href);
+
+describe("menú según el rol (HU-01, criterio 4)", () => {
+  it("el administrador general ve sucursales, personal, tarifas y marca", () => {
+    expect(hrefs("ADMIN_GENERAL")).toEqual([
+      "/",
+      "/ordenes",
+      "/clientes",
+      "/tecnicos",
+      "/configuracion/sucursales",
+      "/configuracion/personal",
+      "/configuracion/tarifas",
+      "/configuracion/marca",
+    ]);
+  });
+
+  it("el administrador de sucursal no ve sucursales, personal, tarifas ni marca", () => {
+    expect(hrefs("ADMIN_SUCURSAL")).toEqual([
+      "/",
+      "/ordenes",
+      "/clientes",
+      "/tecnicos",
+    ]);
+  });
+
+  it("el técnico solo ve sus órdenes (sin Clientes ni Técnicos)", () => {
+    expect(hrefs("TECNICO")).toEqual(["/", "/ordenes"]);
+    expect(getNavigation("TECNICO")[1]?.label).toBe("Mis órdenes");
+  });
+
+  it("la cuenta demo ve las mismas pantallas que el administrador general", () => {
+    expect(hrefs("DEMO")).toEqual(hrefs("ADMIN_GENERAL"));
+  });
+});
