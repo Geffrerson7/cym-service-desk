@@ -238,9 +238,15 @@ export type OrderListItem = {
   type: OrderType;
   status: OrderStatus;
   technicianName: string | null;
+  reportedFault: string;
+  /** Reingreso por garantía de servicio aún activo (HU-12, criterio 3). */
+  isPriority: boolean;
 };
 
-/** Una página de órdenes según el rol. null si el usuario no puede ver órdenes. */
+/**
+ * Una página de órdenes según el rol. null si el usuario no puede ver órdenes.
+ * El técnico ve solo las suyas, con las de prioridad primero (HU-12).
+ */
 export async function listOrders(
   user: SessionUser,
   filters: OrderFilters,
@@ -258,10 +264,12 @@ export async function listOrders(
     page,
     pageSize: PAGE_SIZE,
   });
-  const orders = await orderRepository.listOrders(scope, effective, {
-    skip: pagination.skip,
-    take: pagination.pageSize,
-  });
+  const orders = await orderRepository.listOrders(
+    scope,
+    effective,
+    { skip: pagination.skip, take: pagination.pageSize },
+    { priorityFirst: scope.technicianId !== undefined },
+  );
   return {
     pagination,
     items: orders.map((order) => ({
@@ -274,6 +282,9 @@ export async function listOrders(
       type: order.type,
       status: order.status,
       technicianName: order.technician?.name ?? null,
+      reportedFault: order.reportedFault,
+      // Una orden entregada o cerrada ya no se marca como prioridad.
+      isPriority: order.isPriority && isActiveStatus(order.status),
     })),
   };
 }

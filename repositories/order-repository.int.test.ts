@@ -207,6 +207,25 @@ suite("order-repository (Postgres)", async () => {
     ]);
   });
 
+  it("con priorityFirst, los reingresos con prioridad van primero (HU-12)", async () => {
+    const older = await repo.createServiceOrder(newOrder(randomDni()));
+    const newer = await repo.createServiceOrder(newOrder(randomDni()));
+    await prisma.serviceOrder.update({
+      where: { id: older.id },
+      data: { isPriority: true },
+    });
+    const scope = { branchId: ids.branch };
+    const page = { skip: 0, take: 50 };
+    const byDate = await repo.listOrders(scope, {}, page);
+    expect(byDate.findIndex((o) => o.id === newer.id)).toBeLessThan(
+      byDate.findIndex((o) => o.id === older.id),
+    );
+    const prioritized = await repo.listOrders(scope, {}, page, {
+      priorityFirst: true,
+    });
+    expect(prioritized[0]?.id).toBe(older.id);
+  });
+
   it("asigna el técnico solo si la orden no cambió mientras tanto (HU-10)", async () => {
     const order = await repo.createServiceOrder(newOrder(randomDni()));
     const assignment = {

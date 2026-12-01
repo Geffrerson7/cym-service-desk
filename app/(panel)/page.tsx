@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
 import { getNavigation } from "@/lib/navigation";
@@ -18,6 +19,8 @@ export default function HomePage() {
 
 async function Home() {
   const user = await requireUser();
+  // HU-12, criterio 1: al iniciar sesión, el técnico ve directamente sus órdenes.
+  if (user.role === "TECNICO") redirect("/ordenes");
   const shortcuts = getNavigation(user.role).filter(
     (item) => item.href !== "/",
   );

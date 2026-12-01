@@ -3,6 +3,7 @@ import Form from "next/form";
 import Link from "next/link";
 import { Suspense } from "react";
 
+import { OrderPriorityTag } from "@/components/order-priority-tag";
 import { OrderStatusBadge } from "@/components/order-status-badge";
 import { NoAccess } from "@/components/panel/no-access";
 import { buttonClassName } from "@/components/ui/button";
@@ -206,17 +207,41 @@ async function OrdersTable({
       ? `/ordenes/${id}?volver=${encodeURIComponent(back)}`
       : `/ordenes/${id}`;
 
-  return orders.length === 0 ? (
-    <section className="rounded-2xl border border-line bg-card p-6 text-center">
-      <p className="font-medium text-fg">
-        {isFiltered
-          ? "No se encontraron órdenes"
-          : isTechnician
-            ? "Aún no tienes órdenes asignadas."
-            : "Aún no hay órdenes registradas."}
-      </p>
-    </section>
-  ) : (
+  if (orders.length === 0) {
+    return (
+      <section className="rounded-2xl border border-line bg-card p-6 text-center">
+        <p className="font-medium text-fg">
+          {isFiltered
+            ? "No se encontraron órdenes"
+            : isTechnician
+              ? "Aún no tienes órdenes asignadas."
+              : "Aún no hay órdenes registradas."}
+        </p>
+      </section>
+    );
+  }
+
+  const pagination = (
+    <Pagination
+      pagination={result.pagination}
+      basePath="/ordenes"
+      params={listQueryParams(filters, 1)}
+      itemsLabel="órdenes"
+    />
+  );
+
+  // "Mis órdenes" del técnico (HU-12): número, equipo, falla, atención y estado,
+  // con los reingresos (prioridad) primero.
+  if (isTechnician) {
+    return (
+      <>
+        <TechnicianOrders orders={orders} detailHref={detailHref} />
+        {pagination}
+      </>
+    );
+  }
+
+  return (
     <>
       <div className="hidden md:block">
         <Table>
@@ -267,12 +292,87 @@ async function OrdersTable({
           <OrderCard key={order.id} order={order} href={detailHref(order.id)} />
         ))}
       </ul>
-      <Pagination
-        pagination={result.pagination}
-        basePath="/ordenes"
-        params={listQueryParams(filters, 1)}
-        itemsLabel="órdenes"
-      />
+      {pagination}
+    </>
+  );
+}
+
+function TechnicianOrders({
+  orders,
+  detailHref,
+}: {
+  orders: OrderListItem[];
+  detailHref: (id: string) => string;
+}) {
+  return (
+    <>
+      <div className="hidden md:block">
+        <Table>
+          <THead>
+            <tr>
+              <Th>N.° de orden</Th>
+              <Th>Equipo</Th>
+              <Th>Falla reportada</Th>
+              <Th>Atención</Th>
+              <Th>Estado</Th>
+            </tr>
+          </THead>
+          <TBody>
+            {orders.map((order) => (
+              <tr key={order.id} className="hover:bg-muted">
+                <Td>
+                  <div className="flex flex-col items-start gap-1">
+                    <Link
+                      href={detailHref(order.id)}
+                      className="rounded font-mono font-medium text-accent-ink underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card focus-visible:outline-none"
+                    >
+                      {order.number}
+                    </Link>
+                    {order.isPriority ? <OrderPriorityTag /> : null}
+                  </div>
+                </Td>
+                <Td>{order.equipmentTypeName}</Td>
+                <Td className="max-w-xs">
+                  <span className="line-clamp-2" title={order.reportedFault}>
+                    {order.reportedFault}
+                  </span>
+                </Td>
+                <Td>{ORDER_TYPE_LABELS[order.type]}</Td>
+                <Td>
+                  <OrderStatusBadge status={order.status} />
+                </Td>
+              </tr>
+            ))}
+          </TBody>
+        </Table>
+      </div>
+
+      <ul className="flex flex-col gap-3 md:hidden">
+        {orders.map((order) => (
+          <li key={order.id}>
+            <Link
+              href={detailHref(order.id)}
+              className="flex flex-col gap-1 rounded-xl border border-line bg-card p-4 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface focus-visible:outline-none"
+            >
+              <span className="flex flex-wrap items-center justify-between gap-2">
+                <span className="flex items-center gap-2">
+                  <span className="font-mono font-medium text-accent-ink">
+                    {order.number}
+                  </span>
+                  {order.isPriority ? <OrderPriorityTag /> : null}
+                </span>
+                <OrderStatusBadge status={order.status} />
+              </span>
+              <span className="text-sm font-medium text-fg">
+                {order.equipmentTypeName} · {ORDER_TYPE_LABELS[order.type]}
+              </span>
+              <span className="line-clamp-2 text-sm text-fg-muted">
+                {order.reportedFault}
+              </span>
+            </Link>
+          </li>
+        ))}
+      </ul>
     </>
   );
 }
