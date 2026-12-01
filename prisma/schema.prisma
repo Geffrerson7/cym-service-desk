@@ -1,0 +1,547 @@
+// Esquema de CYM Servicio Técnico.
+// La URL de conexión vive en prisma.config.ts (no aquí).
+// Dinero: Decimal(10, 2). Fechas: UTC (se calculan y muestran en America/Lima).
+
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ─────────────────────────────────────────────────────────────
+// Enums de dominio (valores como en la documentación del cliente)
+// ─────────────────────────────────────────────────────────────
+
+enum Role {
+  ADMIN_GENERAL
+  ADMIN_SUCURSAL
+  TECNICO
+  DEMO
+}
+
+/// Cuadro de estados oficial (punto 17 de docs/prompt-1.md).
+enum OrderStatus {
+  // Camino 1 — Servicio técnico
+  INGRESADO
+  EN_DIAGNOSTICO
+  ESPERANDO_APROBACION
+  EN_REPARACION
+  REINGRESO_GARANTIA_SERV
+  LISTO_PARA_ENTREGA
+  // Camino 2 — Garantía
+  INGRESADO_GARANTIA
+  EVALUACION_GARANTIA
+  DERIVADO_A_SERVICIO
+  ENVIADO_A_STA
+  ESPERANDO_APROB_STA
+  LISTO_ENTREGA_GARANTIA
+  CERRADO_NOTA_CREDITO
+  // Común
+  ENTREGADO
+}
+
+// ─────────────────────────────────────────────────────────────
+// Enums técnicos (en inglés)
+// ─────────────────────────────────────────────────────────────
+
+/// Tipo de atención con que ingresa el equipo.
+enum OrderType {
+  SERVICE // Servicio técnico
+  WARRANTY // Garantía
+}
+
+enum Accessory {
+  CHARGER // Cargador
+  BATTERY // Batería
+  CABLE // Cable
+  MOUSE // Mouse
+  CASE // Maletín
+  COOLER // Cooler
+  OTHER // Otros (detalle en accessoriesOther)
+}
+
+enum PhysicalCondition {
+  GOOD // Buen estado
+  SCRATCHES // Rayaduras
+  DENTS // Golpes
+  CRACKS // Fisuras
+  MISSING_SCREWS // Faltan tornillos
+}
+
+/// Clasificación del técnico en EVALUACION_GARANTIA (HU-17).
+enum WarrantyCause {
+  MISUSE // Mal uso
+  SOFTWARE // Problema de software/configuración
+  FACTORY_DEFECT // Defecto de fábrica
+}
+
+/// Respuesta del servicio técnico autorizado de la marca (HU-19, HU-28, HU-29).
+enum StaResolution {
+  WARRANTY_APPROVED // Garantía aprobada (reparado o cambiado)
+  USER_FAULT // Falla de usuario
+  EXTERNAL_QUOTE // Cotización externa
+  CREDIT_NOTE // Nota de crédito
+}
+
+enum CreditNoteType {
+  PRODUCT_EXCHANGE // Canje por producto equivalente
+  CREDIT_BALANCE // Saldo a favor
+}
+
+/// Respuesta del cliente a una cotización (interna o de la marca).
+enum QuoteResponse {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum QuoteItemType {
+  SERVICE // Servicio / mano de obra
+  PART // Repuesto (puede tener varias opciones)
+}
+
+enum SettlementItemType {
+  SERVICE // Servicio ejecutado
+  PART // Repuesto ejecutado
+  DISCARD // Trabajo de descarte
+}
+
+enum PaymentMethod {
+  CASH // Efectivo
+  CARD // Tarjeta
+  YAPE_PLIN // Yape / Plin
+  TRANSFER // Transferencia
+}
+
+/// Tipos de entrada del historial de la orden (auditoría).
+enum OrderEventType {
+  CREATED
+  STATUS_CHANGED
+  NOTE_ADDED
+  TECHNICIAN_ASSIGNED
+  TRANSFERRED
+  WARRANTY_EVALUATED
+  STA_SENT
+  STA_RESOLVED
+  QUOTE_CREATED
+  QUOTE_APPROVED
+  QUOTE_REJECTED
+  SETTLEMENT_RECORDED
+  PAYMENT_RECORDED
+  DELIVERED
+}
+
+/// Tipos de cambio en la configuración global (auditoría).
+enum SettingsChangeType {
+  TARIFFS_UPDATED
+  LOGO_UPDATED
+  LOGO_RESTORED
+  ICON_UPDATED
+  ICON_RESTORED
+  BRAND_NAME_TOGGLED
+}
+
+// ─────────────────────────────────────────────────────────────
+// Better Auth (tablas requeridas por el núcleo y el plugin JWT)
+// ─────────────────────────────────────────────────────────────
+
+model User {
+  id            String   @id
+  name          String
+  email         String   @unique
+  emailVerified Boolean  @default(false)
+  image         String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @default(now()) @updatedAt
+
+  // Campos propios (Better Auth additionalFields con input: false).
+  role     Role
+  /// Null solo para ADMIN_GENERAL y DEMO.
+  branchId String?
+  isActive Boolean @default(true)
+
+  branch   Branch?   @relation(fields: [branchId], references: [id])
+  sessions Session[]
+  accounts Account[]
+
+  assignedOrders  ServiceOrder[]   @relation("OrderTechnician")
+  createdOrders   ServiceOrder[]   @relation("OrderCreator")
+  orderEvents     OrderEvent[]
+  quotes          Quote[]
+  settlementItems SettlementItem[]
+  paymentsTaken   ServiceOrder[]   @relation("OrderPaymentTaker")
+  settingsChanges SettingsChange[]
+
+  @@index([branchId, role, isActive])
+  @@map("user")
+}
+
+model Session {
+  id        String   @id
+  expiresAt DateTime
+  token     String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  ipAddress String?
+  userAgent String?
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("session")
+}
+
+model Account {
+  id                    String    @id
+  accountId             String
+  providerId            String
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@index([userId])
+  @@map("account")
+}
+
+model Verification {
+  id         String   @id
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @default(now()) @updatedAt
+
+  @@index([identifier])
+  @@map("verification")
+}
+
+/// Claves del plugin JWT de Better Auth (endpoint JWKS).
+model Jwks {
+  id         String    @id
+  publicKey  String
+  privateKey String
+  createdAt  DateTime
+  expiresAt  DateTime?
+  alg        String?
+  crv        String?
+
+  @@map("jwks")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Sucursales, clientes y catálogos
+// ─────────────────────────────────────────────────────────────
+
+model Branch {
+  id           String  @id @default(cuid())
+  name         String
+  /// 3 letras mayúsculas, único (prefijo del número de orden).
+  prefix       String  @unique @db.VarChar(3)
+  address      String
+  whatsapp     String
+  openingHours String
+  isActive     Boolean @default(true)
+  /// Último correlativo emitido. Se incrementa de forma atómica dentro de una transacción.
+  orderCounter Int     @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  staff         User[]
+  orders        ServiceOrder[] @relation("OrderBranch")
+  paymentsTaken ServiceOrder[] @relation("OrderPaymentBranch")
+  transfersFrom OrderEvent[]   @relation("EventFromBranch")
+  transfersTo   OrderEvent[]   @relation("EventToBranch")
+
+  @@map("branch")
+}
+
+/// Cliente global de la empresa (sin cuenta). El DNI es único e inmutable.
+model Customer {
+  id       String  @id @default(cuid())
+  name     String
+  dni      String  @unique @db.VarChar(8)
+  whatsapp String
+  email    String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  orders ServiceOrder[]
+
+  @@index([name])
+  @@index([whatsapp])
+  @@map("customer")
+}
+
+/// Lista estandarizada de tipos de equipo (la crea el seed).
+model EquipmentType {
+  id        String  @id @default(cuid())
+  name      String  @unique
+  sortOrder Int     @default(0)
+  isActive  Boolean @default(true)
+
+  orders ServiceOrder[]
+
+  @@map("equipment_type")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Orden de servicio
+// ─────────────────────────────────────────────────────────────
+
+model ServiceOrder {
+  id            String      @id @default(cuid())
+  /// Prefijo de la sucursal de origen + correlativo (TRU-000123). No cambia al transferir.
+  number        String      @unique
+  /// Token público largo y aleatorio para la consulta del cliente. Nunca el correlativo.
+  trackingToken String      @unique
+  type          OrderType
+  status        OrderStatus
+  receivedAt    DateTime    @default(now())
+
+  /// Sucursal donde está la orden ahora (cambia al transferir).
+  branchId     String
+  customerId   String
+  technicianId String?
+  createdById  String
+
+  // Equipo y falla
+  equipmentTypeId String
+  brand           String?
+  model           String?
+  serialNumber    String?
+  reportedFault   String
+
+  // Accesorios y estado físico al ingreso (no cambian después)
+  accessories        Accessory[]
+  accessoriesOther   String?
+  physicalConditions PhysicalCondition[]
+  physicalNotes      String?
+
+  // Reingreso por garantía de servicio
+  /// Orden original cuando es un reingreso por la misma falla.
+  originalOrderId String?
+  isPriority      Boolean @default(false)
+
+  // Garantía de producto (solo type = WARRANTY)
+  purchaseReceipt   String?
+  purchaseDate      DateTime?      @db.Date
+  warrantyMonths    Int?
+  /// Excepción aprobada por la marca aunque el plazo haya vencido.
+  warrantyException Boolean        @default(false)
+  warrantyCause     WarrantyCause?
+
+  // Servicio técnico autorizado (STA) de la marca
+  staName             String?
+  staSentAt           DateTime?      @db.Date
+  staResolution       StaResolution?
+  staReturnedAt       DateTime?      @db.Date
+  staQuoteAmount      Decimal?       @db.Decimal(10, 2)
+  staQuoteResponse    QuoteResponse?
+  staQuoteRespondedAt DateTime?
+
+  // Nota de crédito
+  creditNoteType    CreditNoteType?
+  creditNoteProduct String?
+  creditNoteAmount  Decimal?        @db.Decimal(10, 2)
+
+  // Entrega y cobro
+  deliveredAt      DateTime?
+  paidAmount       Decimal?       @db.Decimal(10, 2)
+  paymentMethod    PaymentMethod?
+  paidAt           DateTime?
+  paidBranchId     String?
+  paymentTakenById String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  branch         Branch         @relation("OrderBranch", fields: [branchId], references: [id])
+  customer       Customer       @relation(fields: [customerId], references: [id])
+  technician     User?          @relation("OrderTechnician", fields: [technicianId], references: [id])
+  createdBy      User           @relation("OrderCreator", fields: [createdById], references: [id])
+  equipmentType  EquipmentType  @relation(fields: [equipmentTypeId], references: [id])
+  originalOrder  ServiceOrder?  @relation("Reentry", fields: [originalOrderId], references: [id])
+  reentries      ServiceOrder[] @relation("Reentry")
+  paidBranch     Branch?        @relation("OrderPaymentBranch", fields: [paidBranchId], references: [id])
+  paymentTakenBy User?          @relation("OrderPaymentTaker", fields: [paymentTakenById], references: [id])
+
+  photos          OrderPhoto[]
+  events          OrderEvent[]
+  quotes          Quote[]
+  settlementItems SettlementItem[]
+
+  @@index([branchId, status])
+  @@index([technicianId, status])
+  @@index([customerId])
+  @@index([receivedAt])
+  @@map("service_order")
+}
+
+/// Foto de evidencia (máx. 5 por orden, inmutable). Solo se guarda el public_id de Cloudinary.
+model OrderPhoto {
+  id        String   @id @default(cuid())
+  orderId   String
+  publicId  String   @unique
+  createdAt DateTime @default(now())
+
+  order ServiceOrder @relation(fields: [orderId], references: [id])
+
+  @@index([orderId])
+  @@map("order_photo")
+}
+
+/// Historial de la orden. Solo se inserta: nunca se edita ni se borra.
+model OrderEvent {
+  id           String         @id @default(cuid())
+  orderId      String
+  type         OrderEventType
+  /// Null cuando la acción la hizo el cliente desde la vista pública.
+  actorId      String?
+  fromStatus   OrderStatus?
+  toStatus     OrderStatus?
+  /// Nota, motivo o descripción legible del evento.
+  detail       String?
+  // Transferencias
+  fromBranchId String?
+  toBranchId   String?
+  createdAt    DateTime       @default(now())
+
+  order      ServiceOrder @relation(fields: [orderId], references: [id])
+  actor      User?        @relation(fields: [actorId], references: [id])
+  fromBranch Branch?      @relation("EventFromBranch", fields: [fromBranchId], references: [id])
+  toBranch   Branch?      @relation("EventToBranch", fields: [toBranchId], references: [id])
+
+  @@index([orderId, createdAt])
+  @@map("order_event")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Cotizaciones y liquidación
+// ─────────────────────────────────────────────────────────────
+
+/// Cotización interna del técnico. El cliente la aprueba o rechaza una sola vez.
+model Quote {
+  id          String        @id @default(cuid())
+  orderId     String
+  createdById String
+  /// Reingreso por garantía de servicio: solo repuestos.
+  partsOnly   Boolean       @default(false)
+  response    QuoteResponse @default(PENDING)
+  respondedAt DateTime?
+  createdAt   DateTime      @default(now())
+
+  order     ServiceOrder @relation(fields: [orderId], references: [id])
+  createdBy User         @relation(fields: [createdById], references: [id])
+  items     QuoteItem[]
+
+  @@index([orderId])
+  @@map("quote")
+}
+
+/// Línea de la cotización. Un servicio tiene una opción; un repuesto puede tener varias.
+model QuoteItem {
+  id          String        @id @default(cuid())
+  quoteId     String
+  type        QuoteItemType
+  description String
+  sortOrder   Int           @default(0)
+
+  quote   Quote         @relation(fields: [quoteId], references: [id], onDelete: Cascade)
+  options QuoteOption[]
+
+  @@index([quoteId])
+  @@map("quote_item")
+}
+
+model QuoteOption {
+  id            String  @id @default(cuid())
+  itemId        String
+  description   String?
+  price         Decimal @db.Decimal(10, 2)
+  isRecommended Boolean @default(false)
+  /// Opción elegida por el cliente al aprobar.
+  isSelected    Boolean @default(false)
+
+  item            QuoteItem        @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  settlementItems SettlementItem[]
+
+  @@index([itemId])
+  @@map("quote_option")
+}
+
+/// Servicios y repuestos realmente ejecutados, o trabajo de descarte (HU-31).
+model SettlementItem {
+  id            String             @id @default(cuid())
+  orderId       String
+  type          SettlementItemType
+  description   String
+  price         Decimal            @db.Decimal(10, 2)
+  /// Opción aprobada de la cotización de la que proviene, si aplica.
+  quoteOptionId String?
+  createdById   String
+  createdAt     DateTime           @default(now())
+
+  order       ServiceOrder @relation(fields: [orderId], references: [id])
+  quoteOption QuoteOption? @relation(fields: [quoteOptionId], references: [id])
+  createdBy   User         @relation(fields: [createdById], references: [id])
+
+  @@index([orderId])
+  @@map("settlement_item")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Configuración global, auditoría y límite de intentos
+// ─────────────────────────────────────────────────────────────
+
+/// Registro único (id = 1): tarifas globales y marca.
+model Settings {
+  id                  Int      @id @default(1)
+  minDiagnosisFee     Decimal  @db.Decimal(10, 2)
+  managementFee       Decimal  @db.Decimal(10, 2)
+  serviceWarrantyDays Int      @default(60)
+  /// Null = logo predeterminado ("Señal").
+  logoPublicId        String?
+  /// Null = ícono predeterminado ("Señal").
+  iconPublicId        String?
+  showBrandName       Boolean  @default(true)
+  updatedAt           DateTime @updatedAt
+
+  @@map("settings")
+}
+
+/// Historial de cambios de tarifas y marca. Solo se inserta.
+model SettingsChange {
+  id        String             @id @default(cuid())
+  type      SettingsChangeType
+  actorId   String
+  detail    String?
+  createdAt DateTime           @default(now())
+
+  actor User @relation(fields: [actorId], references: [id])
+
+  @@index([createdAt])
+  @@map("settings_change")
+}
+
+/// Contador de intentos (login y acciones del token público) con ventana de tiempo.
+model RateLimit {
+  /// Ej.: "login:ip:203.0.113.5" o "quote:token:<token>".
+  key         String   @id
+  count       Int
+  windowStart DateTime
+
+  @@map("rate_limit")
+}
