@@ -160,10 +160,12 @@ model User {
   updatedAt     DateTime @default(now()) @updatedAt
 
   // Campos propios (Better Auth additionalFields con input: false).
-  role     Role
+  role           Role
   /// Null solo para ADMIN_GENERAL y DEMO.
-  branchId String?
-  isActive Boolean @default(true)
+  branchId       String?
+  isActive       Boolean @default(true)
+  /// Foto de perfil en Cloudinary (entrega authenticated). Null = iniciales.
+  avatarPublicId String?
 
   branch   Branch?   @relation(fields: [branchId], references: [id])
   sessions Session[]
@@ -246,16 +248,17 @@ model Jwks {
 // ─────────────────────────────────────────────────────────────
 
 model Branch {
-  id           String  @id @default(cuid())
-  name         String
+  id              String  @id @default(cuid())
+  name            String
   /// 3 letras mayúsculas, único (prefijo del número de orden).
-  prefix       String  @unique @db.VarChar(3)
-  address      String
-  whatsapp     String
-  openingHours String
-  isActive     Boolean @default(true)
+  prefix          String  @unique @db.VarChar(3)
+  address         String
+  whatsapp        String
+  /// Horario por día: [{ day: 1-7, opens: "HH:MM", closes: "HH:MM" }] (ver lib/schedule.ts).
+  openingSchedule Json    @default("[]")
+  isActive        Boolean @default(true)
   /// Último correlativo emitido. Se incrementa de forma atómica dentro de una transacción.
-  orderCounter Int     @default(0)
+  orderCounter    Int     @default(0)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
