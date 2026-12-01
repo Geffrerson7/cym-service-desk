@@ -28,6 +28,8 @@ En desarrollo la base de datos es **PostgreSQL en Docker**, nunca Neon. Neon que
 4. `pnpm dev`.
 
 - Para borrar todo y empezar de cero: `docker compose down -v` y repetir los pasos. Esto también vuelve a ejecutar el script de `docker/initdb/`.
+- **Después de una migración o de `pnpm prisma generate`, reinicia `pnpm dev`.** El cliente de Prisma es un singleton guardado en `globalThis` (`db/prisma.ts`) y sobrevive a la recarga en caliente: sin reiniciar, el servidor sigue usando el esquema anterior (error típico: `Unknown field … for select statement`).
+- Si `prisma migrate dev` se detiene porque la migración borra datos ("non-interactive"), genera el SQL con `pnpm prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script`, revísalo, guárdalo en `prisma/migrations/<fecha>_<nombre>/migration.sql` y aplícalo con `pnpm prisma migrate deploy`.
 - Para preparar la base de pruebas: `pnpm prisma migrate deploy` con `DATABASE_URL_UNPOOLED` apuntando a `cym_test`.
 
 ## Límites
