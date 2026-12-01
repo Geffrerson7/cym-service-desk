@@ -125,8 +125,10 @@ describe("getCurrentUser y requireUser", () => {
   const staff = {
     id: "u1",
     name: "Rosa Quispe",
+    email: "rosa@cym.pe",
     role: "ADMIN_SUCURSAL",
     isActive: true,
+    avatarPublicId: null,
     branchId: "b1",
     branch: { name: "Trujillo Centro" },
   };
@@ -145,9 +147,11 @@ describe("getCurrentUser y requireUser", () => {
     await expect(getCurrentUser()).resolves.toEqual({
       id: "u1",
       name: "Rosa Quispe",
+      email: "rosa@cym.pe",
       role: "ADMIN_SUCURSAL",
       branchId: "b1",
       branchName: "Trujillo Centro",
+      avatarUrl: null,
     });
     expect(mocks.findStaffUserById).toHaveBeenCalledWith("u1");
   });
