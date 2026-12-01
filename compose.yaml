@@ -1,0 +1,25 @@
+# PostgreSQL solo para desarrollo local. Producción, vista previa y demo usan Neon.
+# Uso: docker compose up -d   ·   Borrar todo: docker compose down -v
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+    environment:
+      # Valores por defecto solo para desarrollo; se sobrescriben desde .env.
+      POSTGRES_USER: ${POSTGRES_USER:-cym}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD en .env}
+      POSTGRES_DB: ${POSTGRES_DB:-cym_dev}
+    volumes:
+      - cym-pgdata:/var/lib/postgresql/data
+      # Crea la base cym_test la primera vez que se inicializa el volumen.
+      - ./docker/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  cym-pgdata:
