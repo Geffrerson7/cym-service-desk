@@ -1,6 +1,7 @@
 "use server";
 
 import { refresh } from "next/cache";
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
 import {
@@ -9,6 +10,7 @@ import {
   SESSION_EXPIRED,
   UNEXPECTED_ERROR,
 } from "@/lib/action-result";
+import { FLASH_COOKIE, FLASH_MAX_AGE } from "@/lib/flash";
 import { getCurrentUser, signOut } from "@/services/auth";
 import { removeAvatar, updateAvatar } from "@/services/profile";
 
@@ -22,8 +24,16 @@ export async function logoutAction(): Promise<void> {
       error instanceof Error ? error.name : "desconocido",
     );
   }
-  // ?salida=1 muestra "Cerraste sesión correctamente." en el login.
-  redirect("/login?salida=1");
+  // Aviso de un solo uso: el login lo muestra en un toast y borra la cookie.
+  (await cookies()).set(FLASH_COOKIE, "logout", {
+    path: "/",
+    maxAge: FLASH_MAX_AGE,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    // La lee el navegador para mostrar el toast; no contiene datos.
+    httpOnly: false,
+  });
+  redirect("/login");
 }
 
 function logUnexpected(action: string, userId: string, error: unknown) {
