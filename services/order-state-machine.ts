@@ -212,10 +212,11 @@ export const TRANSITIONS: readonly Transition[] = [
 ];
 
 /** Estados finales: la orden ya no admite cambios de estado ni transferencias. */
-const FINAL_STATUSES: ReadonlySet<OrderStatus> = new Set<OrderStatus>([
+export const FINAL_STATUS_LIST: readonly OrderStatus[] = [
   "ENTREGADO",
   "CERRADO_NOTA_CREDITO",
-]);
+];
+const FINAL_STATUSES: ReadonlySet<OrderStatus> = new Set(FINAL_STATUS_LIST);
 
 export type TransitionResult =
   | { ok: true; to: OrderStatus }

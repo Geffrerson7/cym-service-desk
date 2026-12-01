@@ -18,7 +18,7 @@ export default function PanelLayout({ children }: LayoutProps<"/">) {
           <Link
             href="/"
             aria-label="Ir al inicio"
-            className="rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface focus-visible:outline-none"
+            className="inline-flex min-h-11 items-center rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface focus-visible:outline-none"
           >
             <Logo />
           </Link>
