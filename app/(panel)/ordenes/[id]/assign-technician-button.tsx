@@ -153,7 +153,7 @@ function AssignForm({
         <Button variant="secondary" onClick={onCancel} disabled={isPending}>
           Cancelar
         </Button>
-        <Button type="submit" disabled={isPending || !isValid}>
+        <Button type="submit" disabled={!isValid} pending={isPending}>
           {isPending ? "Guardando…" : submitLabel}
         </Button>
       </div>

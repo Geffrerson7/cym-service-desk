@@ -64,7 +64,7 @@ function FormButtons({
       <Button variant="secondary" onClick={onCancel} disabled={isPending}>
         Cancelar
       </Button>
-      <Button type="submit" disabled={isPending || !canSubmit}>
+      <Button type="submit" disabled={!canSubmit} pending={isPending}>
         {isPending ? "Guardando…" : submitLabel}
       </Button>
     </div>

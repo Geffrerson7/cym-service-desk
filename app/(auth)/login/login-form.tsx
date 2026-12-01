@@ -89,7 +89,8 @@ export function LoginForm() {
 
       <Button
         type="submit"
-        disabled={isPending || !canSubmit}
+        disabled={!canSubmit}
+        pending={isPending}
         className="w-full"
       >
         {isPending ? "Ingresando…" : "Ingresar"}

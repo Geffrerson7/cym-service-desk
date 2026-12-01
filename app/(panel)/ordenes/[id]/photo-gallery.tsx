@@ -4,6 +4,7 @@ import Image from "next/image";
 import { useState } from "react";
 
 import { Dialog } from "@/components/ui/dialog";
+import { Spinner } from "@/components/ui/spinner";
 
 type Photo = { id: string; thumbUrl: string; fullUrl: string };
 
@@ -47,16 +48,44 @@ export function PhotoGallery({ photos }: { photos: Photo[] }) {
         }
       >
         {current ? (
-          <Image
+          // key: cada foto empieza con su propio estado de carga.
+          <FullPhoto
+            key={current.id}
             src={current.fullUrl}
             alt={`Foto ${(openIndex ?? 0) + 1} del equipo recibido`}
-            width={1600}
-            height={1600}
-            unoptimized
-            className="mx-auto h-auto max-h-[70vh] w-auto rounded-lg"
           />
         ) : null}
       </Dialog>
     </>
+  );
+}
+
+/** Foto ampliada: muestra un spinner hasta que la versión grande termina de cargar. */
+function FullPhoto({ src, alt }: { src: string; alt: string }) {
+  const [loaded, setLoaded] = useState(false);
+  return (
+    <div className="relative flex min-h-48 items-center justify-center">
+      {loaded ? null : (
+        <p
+          role="status"
+          className="absolute inset-0 flex items-center justify-center gap-2 text-sm text-fg-muted"
+        >
+          <Spinner className="size-5" />
+          Cargando foto…
+        </p>
+      )}
+      <Image
+        src={src}
+        alt={alt}
+        width={1600}
+        height={1600}
+        unoptimized
+        onLoad={() => setLoaded(true)}
+        onError={() => setLoaded(true)}
+        className={`mx-auto h-auto max-h-[70vh] w-auto rounded-lg transition-opacity motion-reduce:transition-none ${
+          loaded ? "opacity-100" : "opacity-0"
+        }`}
+      />
+    </div>
   );
 }
