@@ -1,0 +1,94 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import {
+  addMonths,
+  daysBetween,
+  dbDateToPlainDate,
+  isPlainDate,
+  plainDateToDbDate,
+  toLimaPlainDate,
+  todayInLima,
+} from "@/lib/dates";
+
+describe("toLimaPlainDate", () => {
+  it("convierte un instante UTC al día calendario de Lima (UTC-5)", () => {
+    expect(toLimaPlainDate(new Date("2026-12-01T15:00:00Z"))).toBe(
+      "2026-12-01",
+    );
+  });
+
+  it("a las 23:30 en Lima sigue siendo el mismo día aunque en UTC ya sea el siguiente", () => {
+    // 2026-12-01 04:30 UTC = 2026-11-30 23:30 en Lima.
+    expect(toLimaPlainDate(new Date("2026-12-01T04:30:00Z"))).toBe(
+      "2026-11-30",
+    );
+  });
+
+  it("a las 00:00 en Lima ya es el día siguiente", () => {
+    // 2026-12-01 05:00 UTC = 2026-12-01 00:00 en Lima.
+    expect(toLimaPlainDate(new Date("2026-12-01T05:00:00Z"))).toBe(
+      "2026-12-01",
+    );
+  });
+});
+
+describe("todayInLima", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("usa la zona horaria de Lima aunque el servidor esté en UTC", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2027-01-01T03:00:00Z")); // 31/12 22:00 en Lima
+    expect(todayInLima()).toBe("2026-12-31");
+  });
+});
+
+describe("addMonths", () => {
+  it("suma meses manteniendo el día", () => {
+    expect(addMonths("2026-01-15", 12)).toBe("2027-01-15");
+  });
+
+  it("ajusta al último día cuando el mes destino es más corto", () => {
+    expect(addMonths("2026-01-31", 1)).toBe("2026-02-28");
+    expect(addMonths("2028-01-31", 1)).toBe("2028-02-29"); // año bisiesto
+  });
+
+  it("cruza el cambio de año", () => {
+    expect(addMonths("2026-11-30", 3)).toBe("2027-02-28");
+  });
+});
+
+describe("daysBetween", () => {
+  it("cuenta días calendario entre dos fechas", () => {
+    expect(daysBetween("2026-01-01", "2026-03-02")).toBe(60);
+    expect(daysBetween("2026-03-02", "2026-03-02")).toBe(0);
+  });
+
+  it("devuelve un número negativo si la segunda fecha es anterior", () => {
+    expect(daysBetween("2026-03-02", "2026-03-01")).toBe(-1);
+  });
+});
+
+describe("fechas de la base de datos (@db.Date)", () => {
+  it("lee una columna Date (medianoche UTC) sin correrla un día", () => {
+    expect(dbDateToPlainDate(new Date("2026-05-10T00:00:00Z"))).toBe(
+      "2026-05-10",
+    );
+  });
+
+  it("convierte una fecha calendario al valor que guarda Prisma", () => {
+    expect(plainDateToDbDate("2026-05-10").toISOString()).toBe(
+      "2026-05-10T00:00:00.000Z",
+    );
+  });
+});
+
+describe("isPlainDate", () => {
+  it("acepta solo fechas reales con formato AAAA-MM-DD", () => {
+    expect(isPlainDate("2026-02-28")).toBe(true);
+    expect(isPlainDate("2026-02-30")).toBe(false);
+    expect(isPlainDate("2026-2-28")).toBe(false);
+    expect(isPlainDate("28/02/2026")).toBe(false);
+  });
+});
