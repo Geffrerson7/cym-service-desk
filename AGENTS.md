@@ -99,6 +99,7 @@ Solo en el servidor; nunca con prefijo `NEXT_PUBLIC_` ni enviadas al navegador. 
 - `DATABASE_URL` (runtime) y `DATABASE_URL_UNPOOLED` (migraciones): en Vercel, Neon con pooler y directo; en local, las dos al Postgres de Docker.
 - `TEST_DATABASE_URL`: pruebas de integración (`cym_test` en local, el servicio `postgres` en el CI). Nunca apunta a Neon.
 - `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` (solo `.env` local, para `compose.yaml`); `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`; `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`; `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD`.
+- `DECOLECTA_API_TOKEN` (opcional): al registrar un cliente nuevo, `services/decolecta.ts` busca desde el servidor su nombre por DNI (RENIEC) o su razón social por RUC (SUNAT) con la API de Decolecta. Primero se busca el cliente en la base; la cuenta `DEMO` nunca consulta Decolecta. Sin token, el nombre se escribe a mano.
 - `DEMO_MODE` (`true` solo en el despliegue de demostración), `DEMO_USER_EMAIL`, `DEMO_USER_PASSWORD`: las usan `prisma/seed-demo.ts` y el botón "Entrar como demo". Nunca llegan al navegador.
 
 ## Seguridad y autenticación (Better Auth)
@@ -129,7 +130,7 @@ Enum `Role`: `ADMIN_GENERAL`, `ADMIN_SUCURSAL`, `TECNICO`, `DEMO`. El **cliente 
 - **Asignación:** solo se puede asignar un técnico **activo** de la **misma sucursal** de la orden.
 - **Restricciones de personal:** un técnico solo puede desactivarse o cambiarse de sucursal si tiene **0 órdenes activas** (asignadas y no `ENTREGADO` ni `CERRADO_NOTA_CREDITO`).
 - **Evidencias:** máximo 5 fotos por orden; valida en el servidor el tipo (JPEG, PNG o WebP) y el tamaño. Una vez creada la orden no se pueden eliminar ni reemplazar. El cliente nunca las ve.
-- **Clientes:** son globales para toda la empresa. El DNI es único e inmutable; solo se editan WhatsApp y correo. El WhatsApp es obligatorio; el correo, opcional.
+- **Clientes:** son globales para toda la empresa. Se identifican con **DNI** (persona, 8 dígitos, con nombre completo) o **RUC** (empresa, 11 dígitos con dígito verificador, con razón social); decisión del cliente posterior a `docs/`. El documento (tipo y número) es único e inmutable; solo se editan WhatsApp y correo. El WhatsApp es obligatorio; el correo, opcional.
 - **Transferencias:** no se permiten en órdenes `ENTREGADO` o `CERRADO_NOTA_CREDITO`, ni hacia la misma sucursal ni hacia sucursales desactivadas. La orden conserva número, estado, token e historial; se limpia el técnico asignado y se registran origen, destino, motivo, usuario y fecha.
 - **Garantía de producto:** vigente si la fecha de ingreso no supera la fecha de compra más el plazo en meses. Si está vencida pasa a `EN_DIAGNOSTICO`, salvo una excepción aprobada por la marca que marca el administrador. Los trámites no extienden el plazo.
 - **Garantía de servicio:** un reingreso por la misma falla dentro de los días configurados (60 por defecto) desde la entrega se vincula a la orden original, sin cobro de diagnóstico ni mano de obra; solo repuestos nuevos.

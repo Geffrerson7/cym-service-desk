@@ -1,0 +1,134 @@
+import { z } from "zod";
+
+import {
+  Accessory,
+  OrderStatus,
+  OrderType,
+  PhysicalCondition,
+} from "@/generated/prisma/enums";
+import { customerFields, refineCustomer } from "@/lib/schemas/customer";
+import { requiredText } from "@/lib/schemas/common";
+
+/** Texto opcional: vacío se guarda como null. */
+function optionalText(max: number) {
+  return z
+    .string()
+    .trim()
+    .max(max, { error: `Máximo ${max} caracteres.` })
+    .transform((value) => value || null);
+}
+
+const ACCESSORY_ORDER = Object.values(Accessory);
+const CONDITION_ORDER = Object.values(PhysicalCondition);
+
+/** Casillas marcadas: sin repetidos y en el orden de la ficha. */
+const accessoriesSchema = z
+  .array(z.enum(Accessory, { error: "Revisa los accesorios." }), {
+    error: "Revisa los accesorios.",
+  })
+  .transform((items) => ACCESSORY_ORDER.filter((item) => items.includes(item)));
+const conditionsSchema = z
+  .array(z.enum(PhysicalCondition, { error: "Revisa el estado físico." }), {
+    error: "Revisa el estado físico.",
+  })
+  .transform((items) => CONDITION_ORDER.filter((item) => items.includes(item)));
+
+const orderFields = {
+  /** HU-04, criterio 3. */
+  type: z.enum(OrderType, { error: "Elige el tipo de atención." }),
+  /** Solo lo usa el ADMIN_GENERAL; al ADMIN_SUCURSAL se le asigna su sucursal. */
+  branchId: z.string().trim().optional(),
+  ...customerFields,
+  // Equipo y falla (HU-06)
+  equipmentTypeId: z
+    .string({ error: "Elige el tipo de equipo." })
+    .trim()
+    .min(1, { error: "Elige el tipo de equipo." }),
+  brand: optionalText(60),
+  model: optionalText(60),
+  serialNumber: optionalText(60),
+  reportedFault: requiredText("Describe la falla reportada.", 1000),
+  // Accesorios y estado físico (HU-07)
+  accessories: accessoriesSchema,
+  accessoriesOther: optionalText(120),
+  physicalConditions: conditionsSchema,
+  physicalNotes: optionalText(500),
+};
+
+function refineAccessories(
+  order: { accessories: Accessory[]; accessoriesOther: string | null },
+  context: z.RefinementCtx,
+) {
+  if (order.accessories.includes("OTHER") && !order.accessoriesOther) {
+    context.addIssue({
+      code: "custom",
+      path: ["accessoriesOther"],
+      message: "Indica qué otros accesorios deja.",
+    });
+  }
+}
+
+/**
+ * Cada refinamiento corre aunque otros campos tengan errores: así el error del
+ * documento o de "Otros" aparece al salir del campo, sin esperar al resto.
+ */
+function onlyIfValid(fields: readonly string[]) {
+  return {
+    when: (payload: { issues: readonly { path?: PropertyKey[] }[] }) =>
+      payload.issues.every(
+        (issue) => !fields.includes(String(issue.path?.[0] ?? "")),
+      ),
+  };
+}
+const CUSTOMER_KEYS = ["documentType", "documentNumber", "name"];
+const ACCESSORY_KEYS = ["accessories", "accessoriesOther"];
+
+/** Crear una orden (HU-04 a HU-07). Las fotos se validan aparte, por sus bytes. */
+export const orderCreateSchema = z
+  .object(orderFields)
+  .superRefine(refineCustomer, onlyIfValid(CUSTOMER_KEYS))
+  .superRefine(refineAccessories, onlyIfValid(ACCESSORY_KEYS))
+  .transform((order) => ({
+    ...order,
+    // "Otros" solo se guarda si se marcó la casilla.
+    accessoriesOther: order.accessories.includes("OTHER")
+      ? order.accessoriesOther
+      : null,
+  }));
+
+/** Variante del formulario del ADMIN_GENERAL: la sucursal es obligatoria. */
+export const orderCreateWithBranchSchema = z
+  .object({
+    ...orderFields,
+    branchId: z
+      .string({ error: "Elige la sucursal." })
+      .trim()
+      .min(1, { error: "Elige la sucursal." }),
+  })
+  .superRefine(refineCustomer, onlyIfValid(CUSTOMER_KEYS))
+  .superRefine(refineAccessories, onlyIfValid(ACCESSORY_KEYS));
+
+export type OrderCreateInput = z.infer<typeof orderCreateSchema>;
+
+/** Filtros del listado (HU-08). Valores inválidos se ignoran. */
+export const orderFiltersSchema = z.object({
+  query: z
+    .string()
+    .trim()
+    .max(80)
+    .transform((value) => value || undefined)
+    .optional()
+    .catch(undefined),
+  status: z.enum(OrderStatus).optional().catch(undefined),
+  type: z.enum(OrderType).optional().catch(undefined),
+  branchId: z.string().min(1).optional().catch(undefined),
+});
+
+export type OrderFilters = z.infer<typeof orderFiltersSchema>;
+
+/** Asignar o cambiar el técnico (HU-10). */
+export const assignTechnicianSchema = z.object({
+  technicianId: z
+    .string({ error: "Elige el técnico." })
+    .min(1, { error: "Elige el técnico." }),
+});

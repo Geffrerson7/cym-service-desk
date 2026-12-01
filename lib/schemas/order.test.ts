@@ -1,0 +1,205 @@
+import { describe, expect, it } from "vitest";
+
+import { fieldErrorsFromZod } from "@/lib/validation";
+
+import {
+  orderCreateSchema,
+  orderCreateWithBranchSchema,
+  orderFiltersSchema,
+} from "./order";
+
+const valid = {
+  type: "SERVICE",
+  documentType: "DNI",
+  documentNumber: "12345678",
+  name: "  Rosa Quispe  ",
+  whatsapp: "+51 987 654 321",
+  email: "",
+  equipmentTypeId: "laptop",
+  brand: "",
+  model: " ThinkPad ",
+  serialNumber: "",
+  reportedFault: "No enciende",
+  accessories: [],
+  accessoriesOther: "",
+  physicalConditions: [],
+  physicalNotes: "",
+};
+
+function errorsOf(input: unknown) {
+  const result = orderCreateSchema.safeParse(input);
+  return result.success ? {} : fieldErrorsFromZod(result.error);
+}
+
+describe("orderCreateSchema", () => {
+  it("normaliza los datos y deja vacíos como null (HU-06, criterio 2)", () => {
+    const parsed = orderCreateSchema.parse(valid);
+    expect(parsed).toMatchObject({
+      name: "Rosa Quispe",
+      whatsapp: "987654321",
+      email: null,
+      brand: null,
+      model: "ThinkPad",
+      serialNumber: null,
+      accessoriesOther: null,
+      physicalNotes: null,
+    });
+  });
+
+  it("obliga a elegir el tipo de atención (HU-04, criterio 3)", () => {
+    expect(errorsOf({ ...valid, type: undefined }).type).toBe(
+      "Elige el tipo de atención.",
+    );
+    expect(errorsOf({ ...valid, type: "OTRO" }).type).toBe(
+      "Elige el tipo de atención.",
+    );
+  });
+
+  it("nombre, DNI y WhatsApp son obligatorios (HU-05, criterio 2)", () => {
+    const errors = errorsOf({
+      ...valid,
+      name: " ",
+      documentNumber: "",
+      whatsapp: "",
+    });
+    expect(errors.name).toBe("Ingresa el nombre del cliente.");
+    expect(errors.documentNumber).toBe("Ingresa el DNI.");
+    expect(errors.whatsapp).toBeDefined();
+  });
+
+  it("el DNI debe tener 8 dígitos (HU-05, criterio 4)", () => {
+    for (const documentNumber of ["1234567", "123456789", "1234567a"]) {
+      expect(errorsOf({ ...valid, documentNumber }).documentNumber).toBe(
+        "El DNI debe tener 8 dígitos.",
+      );
+    }
+  });
+
+  it("con RUC pide 11 dígitos válidos y la razón social", () => {
+    const ruc = { ...valid, documentType: "RUC" };
+    expect(errorsOf({ ...ruc, documentNumber: "" }).documentNumber).toBe(
+      "Ingresa el RUC.",
+    );
+    expect(
+      errorsOf({ ...ruc, documentNumber: "12345678" }).documentNumber,
+    ).toBe("El RUC debe tener 11 dígitos.");
+    expect(
+      errorsOf({ ...ruc, documentNumber: "20601030014" }).documentNumber,
+    ).toBe("El RUC no es válido.");
+    expect(
+      errorsOf({ ...ruc, documentNumber: "20601030013", name: "" }).name,
+    ).toBe("Ingresa la razón social.");
+    expect(
+      orderCreateSchema.parse({
+        ...ruc,
+        documentNumber: "20601030013",
+        name: "REXTIE S.A.C.",
+      }),
+    ).toMatchObject({
+      documentType: "RUC",
+      documentNumber: "20601030013",
+      name: "REXTIE S.A.C.",
+    });
+  });
+
+  it("muestra el error del documento aunque falten otros campos", () => {
+    const errors = errorsOf({
+      ...valid,
+      documentNumber: "123",
+      reportedFault: "",
+      accessories: ["TECLADO"],
+    });
+    expect(errors.documentNumber).toBe("El DNI debe tener 8 dígitos.");
+    expect(errors.reportedFault).toBeDefined();
+  });
+
+  it("rechaza un tipo de documento que no es DNI ni RUC", () => {
+    expect(errorsOf({ ...valid, documentType: "CE" }).documentType).toBe(
+      "Elige DNI o RUC.",
+    );
+  });
+
+  it("el correo es opcional, pero si se escribe debe ser válido (HU-05, criterio 3)", () => {
+    expect(errorsOf({ ...valid, email: "rosa@" }).email).toBe(
+      "Ingresa un correo válido.",
+    );
+    expect(
+      orderCreateSchema.parse({ ...valid, email: " Rosa@Mail.com " }).email,
+    ).toBe("rosa@mail.com");
+  });
+
+  it("el tipo de equipo y la falla son obligatorios (HU-06, criterios 1 y 3)", () => {
+    const errors = errorsOf({
+      ...valid,
+      equipmentTypeId: "",
+      reportedFault: "",
+    });
+    expect(errors.equipmentTypeId).toBe("Elige el tipo de equipo.");
+    expect(errors.reportedFault).toBe("Describe la falla reportada.");
+  });
+
+  it("ordena y quita repetidos en accesorios y estado físico (HU-07)", () => {
+    const parsed = orderCreateSchema.parse({
+      ...valid,
+      accessories: ["MOUSE", "CHARGER", "MOUSE"],
+      physicalConditions: ["DENTS", "SCRATCHES"],
+    });
+    expect(parsed.accessories).toEqual(["CHARGER", "MOUSE"]);
+    expect(parsed.physicalConditions).toEqual(["SCRATCHES", "DENTS"]);
+  });
+
+  it("rechaza accesorios que no son de la lista", () => {
+    expect(errorsOf({ ...valid, accessories: ["TECLADO"] }).accessories).toBe(
+      "Revisa los accesorios.",
+    );
+  });
+
+  it('"Otros" exige el detalle, y el detalle solo se guarda con la casilla', () => {
+    expect(
+      errorsOf({ ...valid, accessories: ["OTHER"] }).accessoriesOther,
+    ).toBe("Indica qué otros accesorios deja.");
+    expect(
+      orderCreateSchema.parse({
+        ...valid,
+        accessories: ["OTHER"],
+        accessoriesOther: "Funda",
+      }).accessoriesOther,
+    ).toBe("Funda");
+    expect(
+      orderCreateSchema.parse({ ...valid, accessoriesOther: "Funda" })
+        .accessoriesOther,
+    ).toBeNull();
+  });
+
+  it("la variante del administrador general exige la sucursal", () => {
+    const result = orderCreateWithBranchSchema.safeParse(valid);
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(fieldErrorsFromZod(result.error).branchId).toBe(
+        "Elige la sucursal.",
+      );
+    }
+    expect(
+      orderCreateWithBranchSchema.safeParse({ ...valid, branchId: "b1" })
+        .success,
+    ).toBe(true);
+  });
+});
+
+describe("orderFiltersSchema (HU-08)", () => {
+  it("ignora valores inválidos en la URL", () => {
+    expect(
+      orderFiltersSchema.parse({
+        query: "  ",
+        status: "INVENTADO",
+        type: "SERVICE",
+        branchId: "",
+      }),
+    ).toEqual({
+      query: undefined,
+      status: undefined,
+      type: "SERVICE",
+      branchId: undefined,
+    });
+  });
+});

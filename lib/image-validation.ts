@@ -10,6 +10,11 @@ export const AVATAR_MAX_BYTES = 2 * 1024 * 1024;
 /** Tipos aceptados por el selector de archivos (solo ayuda al navegador). */
 export const AVATAR_ACCEPT = "image/jpeg,image/png,image/webp";
 
+/** Fotos de evidencia del equipo recibido (HU-07, criterio 5). */
+export const EVIDENCE_MAX_BYTES = 5 * 1024 * 1024;
+export const EVIDENCE_MAX_PHOTOS = 5;
+export const EVIDENCE_ACCEPT = AVATAR_ACCEPT;
+
 function startsWith(bytes: Uint8Array, signature: number[], offset = 0) {
   return signature.every((byte, index) => bytes[offset + index] === byte);
 }
@@ -44,4 +49,31 @@ export function validateAvatarImage(
     };
   }
   return { ok: true, type };
+}
+
+/** Valida las fotos de evidencia de una orden: cantidad, tamaño y tipo real. */
+export function validateEvidencePhotos(
+  photos: readonly Uint8Array[],
+): { ok: true } | { ok: false; error: string } {
+  if (photos.length > EVIDENCE_MAX_PHOTOS) {
+    return {
+      ok: false,
+      error: `Puedes adjuntar hasta ${EVIDENCE_MAX_PHOTOS} fotos.`,
+    };
+  }
+  for (const [index, bytes] of photos.entries()) {
+    if (bytes.byteLength > EVIDENCE_MAX_BYTES) {
+      return {
+        ok: false,
+        error: `La foto ${index + 1} pesa más de 5 MB.`,
+      };
+    }
+    if (!detectImageType(bytes)) {
+      return {
+        ok: false,
+        error: `La foto ${index + 1} debe ser una imagen JPG, PNG o WebP.`,
+      };
+    }
+  }
+  return { ok: true };
 }
