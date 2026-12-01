@@ -77,3 +77,24 @@ export function checkOrderAdminMutation(
   }
   return FORBIDDEN;
 }
+
+// ── Técnicos y su carga de trabajo (HU-11) ─────────────────────
+
+/**
+ * Sucursal cuyos técnicos puede ver el usuario: el ADMIN_SUCURSAL solo la suya;
+ * el ADMIN_GENERAL y DEMO cualquiera (undefined = todas, o la del filtro).
+ * null = no puede ver la pantalla (técnico).
+ */
+export function technicianScopeFor(
+  user: OrderActor,
+): { branchId?: string } | null {
+  switch (user.role) {
+    case "ADMIN_GENERAL":
+    case "DEMO":
+      return {};
+    case "ADMIN_SUCURSAL":
+      return user.branchId ? { branchId: user.branchId } : null;
+    case "TECNICO":
+      return null;
+  }
+}

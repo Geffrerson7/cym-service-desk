@@ -38,6 +38,7 @@ import {
   uploadImage,
 } from "@/services/media";
 import {
+  FINAL_STATUS_LIST,
   isActiveStatus,
   resolveTransition,
 } from "@/services/order-state-machine";
@@ -411,9 +412,14 @@ export async function getOrderDetail(
 
 // ── Asignación de técnico (HU-10) ──────────────────────────────
 
-export type TechnicianOption = { id: string; name: string };
+export type TechnicianOption = {
+  id: string;
+  name: string;
+  /** Órdenes activas del técnico (HU-11, criterio 3). */
+  activeOrders: number;
+};
 
-/** Técnicos activos de la sucursal donde está la orden (HU-10, criterio 1). */
+/** Técnicos activos de la sucursal donde está la orden, con su carga (HU-10 y HU-11). */
 export async function listAssignableTechnicians(
   user: SessionUser,
   orderId: string,
@@ -422,7 +428,10 @@ export async function listAssignableTechnicians(
   if (!order || !canViewOrder(user, order) || user.role === "TECNICO") {
     return null;
   }
-  return staffRepository.listActiveTechnicians(order.branchId);
+  return staffRepository.listActiveTechnicians(
+    order.branchId,
+    FINAL_STATUS_LIST,
+  );
 }
 
 export async function assignTechnician(

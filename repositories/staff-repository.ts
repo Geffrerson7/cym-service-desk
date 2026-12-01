@@ -166,11 +166,100 @@ export async function setStaffActive(id: string, isActive: boolean) {
   ]);
 }
 
-/** Técnicos activos de una sucursal, para asignarles órdenes (HU-10). */
-export function listActiveTechnicians(branchId: string) {
-  return prisma.user.findMany({
+/** Órdenes activas: asignadas y en un estado no final. */
+function activeOrdersFilter(finalStatuses: readonly OrderStatus[]) {
+  return { where: { status: { notIn: [...finalStatuses] } } };
+}
+
+/**
+ * Técnicos activos de una sucursal con su cantidad de órdenes activas, para
+ * asignarles órdenes (HU-10 y HU-11, criterio 3).
+ */
+export async function listActiveTechnicians(
+  branchId: string,
+  finalStatuses: readonly OrderStatus[],
+) {
+  const technicians = await prisma.user.findMany({
     where: { role: "TECNICO", isActive: true, branchId },
     orderBy: [{ name: "asc" }, { id: "asc" }],
-    select: { id: true, name: true },
+    select: {
+      id: true,
+      name: true,
+      _count: { select: { assignedOrders: activeOrdersFilter(finalStatuses) } },
+    },
+  });
+  return technicians.map(({ _count, ...technician }) => ({
+    ...technician,
+    activeOrders: _count.assignedOrders,
+  }));
+}
+
+// ── Carga de trabajo de los técnicos (HU-11) ───────────────────
+
+function workloadWhere(branchId: string | undefined) {
+  return {
+    role: "TECNICO" as const,
+    isActive: true,
+    ...(branchId ? { branchId } : {}),
+  };
+}
+
+export function countActiveTechnicians(branchId: string | undefined) {
+  return prisma.user.count({ where: workloadWhere(branchId) });
+}
+
+/** Una página de técnicos activos con su carga. Orden estable: sucursal, nombre e id. */
+export async function listTechnicianWorkload(
+  branchId: string | undefined,
+  finalStatuses: readonly OrderStatus[],
+  page: { skip: number; take: number },
+) {
+  const technicians = await prisma.user.findMany({
+    where: workloadWhere(branchId),
+    orderBy: [{ branch: { name: "asc" } }, { name: "asc" }, { id: "asc" }],
+    skip: page.skip,
+    take: page.take,
+    select: {
+      id: true,
+      name: true,
+      branch: { select: { name: true } },
+      _count: { select: { assignedOrders: activeOrdersFilter(finalStatuses) } },
+    },
+  });
+  return technicians.map(({ _count, ...technician }) => ({
+    ...technician,
+    activeOrders: _count.assignedOrders,
+  }));
+}
+
+/** Un técnico con sus órdenes activas, de la más antigua a la más reciente. */
+export function findTechnicianWithActiveOrders(
+  id: string,
+  finalStatuses: readonly OrderStatus[],
+) {
+  return prisma.user.findUnique({
+    where: { id },
+    select: {
+      id: true,
+      name: true,
+      role: true,
+      isActive: true,
+      branchId: true,
+      branch: { select: { name: true } },
+      assignedOrders: {
+        ...activeOrdersFilter(finalStatuses),
+        orderBy: [{ receivedAt: "asc" }, { id: "asc" }],
+        select: {
+          id: true,
+          number: true,
+          status: true,
+          receivedAt: true,
+          isPriority: true,
+          equipmentType: { select: { name: true } },
+          brand: true,
+          model: true,
+        },
+      },
+    },
   });
 }
