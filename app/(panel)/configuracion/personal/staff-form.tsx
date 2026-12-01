@@ -1,33 +1,91 @@
 "use client";
 
-import Link from "next/link";
 import { type ChangeEvent, useActionState, useState } from "react";
 
-import { Button, buttonClassName } from "@/components/ui/button";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { useFormValidation } from "@/components/ui/use-form-validation";
 import type { ActionResult } from "@/lib/action-result";
+import { staffBranchSchema, staffCreateSchema } from "@/lib/schemas/staff";
 
-import { createStaffAction } from "./actions";
+import { changeStaffBranchAction, createStaffAction } from "./actions";
 
-type StaffFormProps = {
-  /** Solo sucursales activas. */
-  branches: { id: string; name: string }[];
-  readOnly: boolean;
-};
+export type BranchChoice = { id: string; name: string };
+
+function useModalAction(
+  action: (
+    previous: ActionResult<null> | null,
+    formData: FormData,
+  ) => Promise<ActionResult<null>>,
+  onSuccess: () => void,
+) {
+  return useActionState<ActionResult<null> | null, FormData>(
+    async (previous, formData) => {
+      const result = await action(previous, formData);
+      if (result.ok) onSuccess();
+      return result;
+    },
+    null,
+  );
+}
+
+function FormError({ state }: { state: ActionResult<null> | null }) {
+  if (!state || state.ok) return null;
+  return <Alert variant="error">{state.error}</Alert>;
+}
+
+function FormButtons({
+  isPending,
+  canSubmit,
+  submitLabel,
+  onCancel,
+}: {
+  isPending: boolean;
+  /** false mientras falte un campo o alguno tenga error. */
+  canSubmit: boolean;
+  submitLabel: string;
+  onCancel: () => void;
+}) {
+  return (
+    <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+      <Button variant="secondary" onClick={onCancel} disabled={isPending}>
+        Cancelar
+      </Button>
+      <Button type="submit" disabled={isPending || !canSubmit}>
+        {isPending ? "Guardando…" : submitLabel}
+      </Button>
+    </div>
+  );
+}
 
 const EMPTY = { name: "", email: "", password: "", role: "", branchId: "" };
 type Field = keyof typeof EMPTY;
 
-export function StaffForm({ branches, readOnly }: StaffFormProps) {
-  const [state, formAction, isPending] = useActionState<
-    ActionResult<null> | null,
-    FormData
-  >(createStaffAction, null);
-  // Controlados: conservan lo escrito si el servidor devuelve errores.
+/** Crear una cuenta del personal (HU-03, criterio 1). Se usa en un modal. */
+export function StaffForm({
+  branches,
+  onSuccess,
+  onCancel,
+}: {
+  /** Solo sucursales activas. */
+  branches: BranchChoice[];
+  onSuccess: () => void;
+  onCancel: () => void;
+}) {
+  const [state, formAction, isPending] = useModalAction(
+    createStaffAction,
+    onSuccess,
+  );
+  // Controlados: conservan lo escrito si el servidor devuelve errores
+  // y se validan en el navegador con el mismo esquema del servidor.
   const [values, setValues] = useState(EMPTY);
-  const errors = state && !state.ok ? state.fieldErrors : undefined;
-  const disabled = isPending || readOnly;
+  const { isValid, errorFor, touch } = useFormValidation(
+    staffCreateSchema,
+    values,
+    state && !state.ok ? state.fieldErrors : undefined,
+  );
 
   function bind(field: Field) {
     return {
@@ -36,8 +94,9 @@ export function StaffForm({ branches, readOnly }: StaffFormProps) {
       value: values[field],
       onChange: (event: ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
         setValues((current) => ({ ...current, [field]: event.target.value })),
-      error: errors?.[field],
-      disabled,
+      onBlur: () => touch(field),
+      error: errorFor(field),
+      disabled: isPending,
     };
   }
 
@@ -79,27 +138,69 @@ export function StaffForm({ branches, readOnly }: StaffFormProps) {
           </option>
         ))}
       </Select>
+      <FormError state={state} />
+      <FormButtons
+        isPending={isPending}
+        canSubmit={isValid}
+        submitLabel="Crear cuenta"
+        onCancel={onCancel}
+      />
+    </form>
+  );
+}
 
-      {state && !state.ok ? (
-        <p
-          role="alert"
-          className="rounded-lg border border-danger px-3 py-2 text-sm text-danger"
-        >
-          {state.error}
-        </p>
-      ) : null}
+/** Cambiar a la persona de sucursal (HU-03, criterio 4). Se usa en un modal. */
+export function ChangeBranchForm({
+  memberId,
+  branches,
+  onSuccess,
+  onCancel,
+}: {
+  memberId: string;
+  /** Sucursales activas distintas de la actual. */
+  branches: BranchChoice[];
+  onSuccess: () => void;
+  onCancel: () => void;
+}) {
+  const [state, formAction, isPending] = useModalAction(
+    changeStaffBranchAction.bind(null, memberId),
+    onSuccess,
+  );
+  const [branchId, setBranchId] = useState("");
+  const { isValid, errorFor, touch } = useFormValidation(
+    staffBranchSchema,
+    { branchId },
+    state && !state.ok ? state.fieldErrors : undefined,
+  );
+  const fieldError = errorFor("branchId");
 
-      <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
-        <Link
-          href="/configuracion/personal"
-          className={buttonClassName("secondary")}
-        >
-          Cancelar
-        </Link>
-        <Button type="submit" disabled={disabled}>
-          {isPending ? "Guardando…" : "Crear cuenta"}
-        </Button>
-      </div>
+  return (
+    <form action={formAction} className="flex flex-col gap-5" noValidate>
+      <Select
+        id="branchId"
+        name="branchId"
+        label="Nueva sucursal"
+        required
+        value={branchId}
+        onChange={(event) => setBranchId(event.target.value)}
+        onBlur={() => touch("branchId")}
+        error={fieldError}
+        disabled={isPending}
+      >
+        <option value="">Elige la sucursal</option>
+        {branches.map((branch) => (
+          <option key={branch.id} value={branch.id}>
+            {branch.name}
+          </option>
+        ))}
+      </Select>
+      {fieldError ? null : <FormError state={state} />}
+      <FormButtons
+        isPending={isPending}
+        canSubmit={isValid}
+        submitLabel="Cambiar de sucursal"
+        onCancel={onCancel}
+      />
     </form>
   );
 }

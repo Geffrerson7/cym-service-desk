@@ -36,6 +36,8 @@
   --danger: #b3261e;
   --danger-fg: #ffffff;
   --ring: #006b7a;
+  /* Fondo detrás de los modales (::backdrop) */
+  --overlay: rgb(14 20 25 / 0.55);
 }
 
 /* Tema oscuro (solo en pantalla) */
@@ -56,6 +58,7 @@
     --danger: #ff8a80;
     --danger-fg: #2a0b08;
     --ring: #5ce3f6;
+    --overlay: rgb(0 0 0 / 0.7);
   }
 }
 
@@ -73,6 +76,7 @@
   --color-danger: var(--danger);
   --color-danger-fg: var(--danger-fg);
   --color-ring: var(--ring);
+  --color-overlay: var(--overlay);
 
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);

@@ -31,6 +31,7 @@ Los colores de la interfaz salen siempre de estos tokens; no uses `bg-white`, `t
 | `accent-ink`              | `text-accent-ink`, `border-accent-ink`, `stroke-accent-ink` | Acento como texto, enlace, línea, ícono o barra de progreso sobre `surface`/`card`. Nunca uses `text-accent` ni `border-accent`: en tema claro el cian no llega a 3:1 |
 | `danger` / `danger-fg`    | `bg-danger text-danger-fg`, `text-danger`                   | Acciones destructivas y errores de validación                                                                                                                         |
 | `ring`                    | `focus-visible:ring-ring`                                   | Anillo de foco                                                                                                                                                        |
+| `overlay`                 | `backdrop:bg-overlay`                                       | Fondo semitransparente detrás de los modales (`::backdrop`)                                                                                                           |
 
 Si hace falta un token nuevo, agrégalo en `app/globals.css` con valor claro y oscuro (contraste AA) y en esta tabla; no lo resuelvas con un color fijo en el componente. Paleta elegida: **A · "Cian de osciloscopio"** (grafito frío + cian eléctrico). Los valores están en `app/globals.css` y todos los pares de la tabla cumplen AA en ambos temas.
 
@@ -72,6 +73,14 @@ Si hace falta un token nuevo, agrégalo en `app/globals.css` con valor claro y o
 - `<html lang="es-PE">`. Los títulos de página se definen con `metadata` usando la plantilla `"%s | CYM Servicio Técnico"`.
 - **Mobile-first:** la vista pública se abre desde el celular (QR) y debe funcionar desde 360 px de ancho. La zona privada se usa en escritorio y tablet: desde `md:` las tablas, por debajo listas en tarjetas.
 
+## Navegación de la zona privada
+
+- **Barra lateral** (`app/(panel)/layout.tsx`): desde `md:` es fija a la izquierda (`w-64`, `sticky`), con el logo arriba y las opciones agrupadas en "Operación" y "Configuración", cada una con su ícono (`components/icons/nav-icons.tsx`). La opción actual usa `bg-accent text-accent-fg` y `aria-current="page"`.
+- **Celular:** el botón ☰ de la cabecera abre la misma navegación como panel desde la izquierda (`components/panel/mobile-nav.tsx`, `<dialog>` nativo); se cierra al elegir una opción, con Esc o con un clic fuera.
+- Las opciones, sus íconos y secciones salen de `lib/navigation.ts` (`getNavigation(role)`); una pantalla nueva se agrega ahí, no en el layout.
+- **Ocultar la barra lateral** (desde `md:`): botón en la cabecera (`components/panel/sidebar-toggle.tsx`). Mismo patrón que el tema: alterna `data-sidebar="hidden"` en `<html>`, guarda la preferencia en `localStorage` (clave `sidebar`) y `sidebarInitScript` (`lib/sidebar.ts`) la aplica antes del primer pintado. Los estilos usan la variante `in-data-[sidebar=hidden]:` (sin estado de React). Con la barra oculta, el logo pasa a la cabecera.
+- La cabecera superior queda para el menú del celular, el usuario (nombre, rol, sucursal y cerrar sesión) y el botón de tema.
+
 ## Accesibilidad
 
 - Contraste mínimo WCAG AA (4.5:1 en texto normal) en ambos temas.
@@ -83,8 +92,14 @@ Si hace falta un token nuevo, agrégalo en `app/globals.css` con valor claro y o
 ## Componentes base y estados de la interfaz
 
 - Las piezas repetidas viven en `components/ui/` (`button.tsx`, `input.tsx`, `select.tsx`, `textarea.tsx`, `checkbox.tsx`, `card.tsx`, `dialog.tsx`, `table.tsx`). Reutilízalas en vez de repetir clases; si falta una, créala ahí.
-- Variantes de botón: `primary` (`bg-accent`), `secondary` (`bg-card border-line`), `danger` (`bg-danger`) y `ghost`.
+- **Cursor:** en Tailwind 4 los botones tienen la flecha por defecto. Todo botón lleva `cursor-pointer` (ya incluido en `Button`, `buttonClassName`, `IconButton` y los botones de los componentes base) y los deshabilitados `disabled:cursor-not-allowed`. Si escribes un `<button>` propio, agrégalo.
+- Variantes de botón: `primary` (`bg-accent`), `secondary` (`bg-card border-line`), `danger` (`bg-danger`), `danger-outline` (neutro en reposo y relleno `bg-danger` al pasar el cursor, para acciones como "Cerrar sesión") y `ghost`.
+- **Modales:** los formularios de creación y edición se abren en un modal (`components/ui/dialog.tsx`, sobre el `<dialog>` nativo: atrapa el foco, cierra con Esc o clic en el fondo y devuelve el foco). El formulario solo se monta mientras el modal está abierto; al guardar, la Server Action llama a `refresh()` de `next/cache` y devuelve `ok`, y el cliente cierra el modal. Desactivar, reactivar y otras acciones sensibles piden confirmación con `components/panel/confirm-action-button.tsx`.
 - Cada pantalla contempla los estados de carga (`loading.tsx` o `<Suspense>` con esqueletos `animate-pulse bg-muted`, obligatorios con `cacheComponents` para datos dinámicos), vacío (mensaje en español y, si aplica, la acción para crear), error (`error.tsx` con mensaje en español y botón para reintentar) y deshabilitado.
+- **Listados paginados:** todo listado se pagina en el servidor con `lib/pagination.ts` (`PAGE_SIZE = 10`, `parsePageParam`, `paginate`) y `components/ui/pagination.tsx`. La página va en la URL (`?pagina=N`) y los enlaces conservan los filtros; una página inexistente muestra la última. El orden de la consulta debe ser estable (termina en `id`).
+- **Acciones en tablas:** botones de solo ícono con tooltip (`components/ui/icon-button.tsx`, íconos en `components/icons/action-icons.tsx`), con `aria-label` que incluye la fila. En el celular (tarjetas), botones con texto, porque no hay cursor para el tooltip.
+- **Mensajes:** una acción que sale bien (crear, editar, desactivar…) muestra un **toast** con `useToast()` de `components/ui/toast.tsx` (5 s, se puede cerrar, región `aria-live`; el `ToastProvider` está en el layout del panel). Un error se muestra con `<Alert variant="error">` (`components/ui/alert.tsx`) **dentro** del formulario y no en un toast, para que quede visible hasta corregirlo. `Alert` también tiene las variantes `success` e `info` (por ejemplo, "Cerraste sesión correctamente." en el login). No escribas alertas sueltas con `role="alert"`.
+- **Validación en el navegador:** el botón de envío queda deshabilitado mientras falte un campo obligatorio o alguno tenga error. Se usa `useFormValidation(esquema, valores, erroresDelServidor)` de `components/ui/use-form-validation.ts` con **el mismo esquema Zod** que valida la Server Action (nunca reglas duplicadas a mano). Los campos son controlados; el error de cada campo aparece al salir de él (`onBlur` → `touch`) para que la persona sepa por qué el botón está deshabilitado. En el login se permite enviar si el navegador autocompletó ambos campos (`:autofill`), porque Chrome no avisa del autocompletado hasta que la persona interactúa.
 - Los formularios deshabilitan el botón de envío mientras se procesan y muestran "Guardando…" (por ejemplo con `useFormStatus` o `useActionState`).
 - **Sin librerías extra de UI:** nada de shadcn, Headless UI, librerías de íconos, `clsx` ni `tailwind-merge` sin autorización. Los íconos van como SVG en línea en `components/icons/`.
 

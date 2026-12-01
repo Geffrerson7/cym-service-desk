@@ -19,6 +19,7 @@ import {
   findStaffUserById,
   findUserAuthStatusByEmail,
 } from "@/repositories/user-repository";
+import { avatarUrl, isMediaConfigured } from "@/services/media";
 
 export const INVALID_CREDENTIALS = "Usuario o contraseña incorrectos";
 export const TOO_MANY_ATTEMPTS =
@@ -33,9 +34,12 @@ const MAX_ATTEMPTS_PER_IP = 30;
 export type SessionUser = {
   id: string;
   name: string;
+  email: string;
   role: Role;
   branchId: string | null;
   branchName: string | null;
+  /** URL firmada de la foto de perfil (Cloudinary); null = se muestran las iniciales. */
+  avatarUrl: string | null;
 };
 
 export async function signInWithPassword(
@@ -90,9 +94,14 @@ export const getCurrentUser = cache(async (): Promise<SessionUser | null> => {
   return {
     id: user.id,
     name: user.name,
+    email: user.email,
     role: user.role,
     branchId: user.branchId,
     branchName: user.branch?.name ?? null,
+    avatarUrl:
+      user.avatarPublicId && isMediaConfigured()
+        ? avatarUrl(user.avatarPublicId)
+        : null,
   };
 });
 

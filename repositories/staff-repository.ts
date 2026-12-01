@@ -7,13 +7,27 @@ import type { StaffFilters, StaffRole } from "@/lib/schemas/staff";
 
 const STAFF_ROLES: StaffRole[] = ["ADMIN_SUCURSAL", "TECNICO"];
 
-export function listStaff(filters: StaffFilters) {
+function staffWhere(filters: StaffFilters) {
+  return {
+    role: filters.role ?? { in: STAFF_ROLES },
+    ...(filters.branchId ? { branchId: filters.branchId } : {}),
+  };
+}
+
+export function countStaff(filters: StaffFilters) {
+  return prisma.user.count({ where: staffWhere(filters) });
+}
+
+/** Una página del listado. Orden estable: activos primero, por nombre y por id. */
+export function listStaff(
+  filters: StaffFilters,
+  page: { skip: number; take: number },
+) {
   return prisma.user.findMany({
-    where: {
-      role: filters.role ?? { in: STAFF_ROLES },
-      ...(filters.branchId ? { branchId: filters.branchId } : {}),
-    },
-    orderBy: [{ isActive: "desc" }, { name: "asc" }],
+    where: staffWhere(filters),
+    orderBy: [{ isActive: "desc" }, { name: "asc" }, { id: "asc" }],
+    skip: page.skip,
+    take: page.take,
     select: {
       id: true,
       name: true,

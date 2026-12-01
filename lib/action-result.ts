@@ -1,7 +1,8 @@
 import type { z } from "zod";
 
-/** Errores por campo del formulario (en español), para mostrarlos debajo de cada input. */
-export type FieldErrors = Partial<Record<string, string>>;
+import { type FieldErrors, fieldErrorsFromZod } from "@/lib/validation";
+
+export type { FieldErrors };
 
 /**
  * Resultado de toda Server Action y de los servicios que la respaldan.
@@ -30,10 +31,5 @@ export const INVALID_FORM = "Revisa los campos marcados.";
 
 /** Convierte un error de Zod en un resultado con el primer mensaje de cada campo. */
 export function failFromZod<T = never>(error: z.ZodError): ActionResult<T> {
-  const fieldErrors: FieldErrors = {};
-  for (const issue of error.issues) {
-    const field = String(issue.path[0] ?? "form");
-    fieldErrors[field] ??= issue.message;
-  }
-  return fail(INVALID_FORM, fieldErrors);
+  return fail(INVALID_FORM, fieldErrorsFromZod(error));
 }

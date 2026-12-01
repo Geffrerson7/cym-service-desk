@@ -1,11 +1,12 @@
 "use server";
 
-import { redirect } from "next/navigation";
+import { refresh } from "next/cache";
 
 import {
   type ActionResult,
   fail,
   failFromZod,
+  ok,
   SESSION_EXPIRED,
   UNEXPECTED_ERROR,
 } from "@/lib/action-result";
@@ -17,7 +18,8 @@ import {
   setStaffActive,
 } from "@/services/staff";
 
-const LIST_PATH = "/configuracion/personal";
+// Los formularios viven en modales: al guardar se refresca la página (refresh)
+// en lugar de redirigir, y el modal se cierra en el cliente.
 
 function logUnexpected(action: string, userId: string, error: unknown) {
   // Sin datos personales: ni correos ni contraseñas.
@@ -50,7 +52,8 @@ export async function createStaffAction(
     logUnexpected("createStaffAction", user.id, error);
     return fail(UNEXPECTED_ERROR);
   }
-  redirect(LIST_PATH);
+  refresh();
+  return ok(null);
 }
 
 export async function changeStaffBranchAction(
@@ -73,7 +76,8 @@ export async function changeStaffBranchAction(
     logUnexpected("changeStaffBranchAction", user.id, error);
     return fail(UNEXPECTED_ERROR);
   }
-  redirect(`${LIST_PATH}/${id}`);
+  refresh();
+  return ok(null);
 }
 
 export async function setStaffActiveAction(
@@ -90,5 +94,6 @@ export async function setStaffActiveAction(
     logUnexpected("setStaffActiveAction", user.id, error);
     return fail(UNEXPECTED_ERROR);
   }
-  redirect(`${LIST_PATH}/${id}`);
+  refresh();
+  return ok(null);
 }

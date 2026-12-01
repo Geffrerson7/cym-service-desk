@@ -41,4 +41,4 @@ El `ADMIN_GENERAL` puede reemplazar el logo y el ícono desde "Configuración > 
 
 - Como la marca no depende del usuario, su lectura puede usar `"use cache"` con `cacheTag("brand")`.
 - La Server Action que guarda o restaura llama a `updateTag("brand")` (Next 16: invalida de inmediato, para que el administrador vea su cambio al instante; `revalidateTag` solo fuera de Server Actions). Confirma la API en `node_modules/next/dist/docs/` antes de usarla.
-- La URL firmada debe vencer **después** de que caduque la caché (`cacheLife`), para que nunca se sirva una URL vencida.
+- Con el plan gratuito de Cloudinary las URLs firmadas (`sign_url`) **no vencen**, así que la URL del logo puede guardarse en la caché `brand` sin riesgo de servir una URL vencida. Al reemplazar o restaurar el logo, `updateTag("brand")` invalida la caché y el archivo anterior se borra de Cloudinary. Si algún día se activa la autenticación por token (de pago), la URL debe vencer **después** de que caduque la caché (`cacheLife`).

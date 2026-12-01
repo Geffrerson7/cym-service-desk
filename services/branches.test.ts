@@ -5,6 +5,7 @@ import { DEMO_READ_ONLY, FORBIDDEN } from "@/services/authorization";
 
 const repo = vi.hoisted(() => ({
   listBranchesWithStaffCount: vi.fn(),
+  countBranches: vi.fn(),
   findBranchById: vi.fn(),
   findBranchIdByPrefix: vi.fn(),
   countBranchOrders: vi.fn(),
@@ -20,9 +21,11 @@ const { createBranch, listBranches, setBranchActive, updateBranch } =
 const admin: SessionUser = {
   id: "admin",
   name: "Dueño",
+  email: "duenio@cym.pe",
   role: "ADMIN_GENERAL",
   branchId: null,
   branchName: null,
+  avatarUrl: null,
 };
 const demo: SessionUser = { ...admin, id: "demo", role: "DEMO" };
 const branchAdmin: SessionUser = {
@@ -37,7 +40,10 @@ const input = {
   prefix: "TRU",
   address: "Jr. Pizarro 123",
   whatsapp: "987654321",
-  openingHours: "Lun a sáb, 9:00 a 19:00",
+  openingSchedule: [
+    { day: 1, opens: "09:00", closes: "18:00" },
+    { day: 6, opens: "09:00", closes: "13:00" },
+  ],
 };
 
 beforeEach(() => {
@@ -157,12 +163,24 @@ describe("setBranchActive (HU-02, criterio 4)", () => {
 
 describe("listBranches", () => {
   it("el técnico y el administrador de sucursal no ven el listado", async () => {
-    await expect(listBranches(branchAdmin)).resolves.toBeNull();
+    await expect(listBranches(branchAdmin, 1)).resolves.toBeNull();
     expect(repo.listBranchesWithStaffCount).not.toHaveBeenCalled();
   });
 
   it("la cuenta demo sí lo ve (solo lectura)", async () => {
+    repo.countBranches.mockResolvedValue(0);
     repo.listBranchesWithStaffCount.mockResolvedValue([]);
-    await expect(listBranches(demo)).resolves.toEqual([]);
+    await expect(listBranches(demo, 1)).resolves.toMatchObject({ items: [] });
+  });
+
+  it("pagina de 10 en 10 y ajusta una página inexistente a la última", async () => {
+    repo.countBranches.mockResolvedValue(23);
+    repo.listBranchesWithStaffCount.mockResolvedValue([]);
+    const result = await listBranches(admin, 99);
+    expect(repo.listBranchesWithStaffCount).toHaveBeenCalledWith({
+      skip: 20,
+      take: 10,
+    });
+    expect(result?.pagination).toMatchObject({ page: 3, totalPages: 3 });
   });
 });

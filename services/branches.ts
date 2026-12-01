@@ -1,6 +1,8 @@
 // Gestión de sucursales (HU-02). Solo el ADMIN_GENERAL modifica; DEMO solo lee.
 
 import { type ActionResult, fail, ok } from "@/lib/action-result";
+import { PAGE_SIZE, type Paginated, paginate } from "@/lib/pagination";
+import { type DaySchedule, parseStoredSchedule } from "@/lib/schedule";
 import type { BranchInput } from "@/lib/schemas/branch";
 import * as branchRepository from "@/repositories/branch-repository";
 import type { SessionUser } from "@/services/auth";
@@ -22,20 +24,40 @@ export type BranchListItem = {
   name: string;
   prefix: string;
   address: string;
+  whatsapp: string;
+  openingSchedule: DaySchedule[];
   isActive: boolean;
   staffCount: number;
+  /** El prefijo solo se puede cambiar si la sucursal nunca emitió órdenes. */
+  canEditPrefix: boolean;
 };
 
-/** null si el usuario no puede ver las sucursales. */
+/** Una página de sucursales. null si el usuario no puede verlas. */
 export async function listBranches(
   user: SessionUser,
-): Promise<BranchListItem[] | null> {
+  page: number,
+): Promise<Paginated<BranchListItem> | null> {
   if (!canViewGlobalSettings(user.role)) return null;
-  const branches = await branchRepository.listBranchesWithStaffCount();
-  return branches.map(({ _count, ...branch }) => ({
-    ...branch,
-    staffCount: _count.staff,
-  }));
+  const pagination = paginate({
+    total: await branchRepository.countBranches(),
+    page,
+    pageSize: PAGE_SIZE,
+  });
+  const branches = await branchRepository.listBranchesWithStaffCount({
+    skip: pagination.skip,
+    take: pagination.pageSize,
+  });
+  return {
+    pagination,
+    items: branches.map(
+      ({ _count, orderCounter, openingSchedule, ...branch }) => ({
+        ...branch,
+        openingSchedule: parseStoredSchedule(openingSchedule),
+        staffCount: _count.staff,
+        canEditPrefix: orderCounter === 0,
+      }),
+    ),
+  };
 }
 
 export type BranchOption = { id: string; name: string; isActive: boolean };
@@ -46,30 +68,6 @@ export async function listBranchOptions(
 ): Promise<BranchOption[] | null> {
   if (!canViewGlobalSettings(user.role)) return null;
   return branchRepository.listBranchOptions();
-}
-
-export type BranchDetail = {
-  id: string;
-  name: string;
-  prefix: string;
-  address: string;
-  whatsapp: string;
-  openingHours: string;
-  isActive: boolean;
-  /** El prefijo solo se puede cambiar si la sucursal no tiene órdenes. */
-  canEditPrefix: boolean;
-};
-
-/** null si no existe o si el usuario no puede verla. */
-export async function getBranch(
-  user: SessionUser,
-  id: string,
-): Promise<BranchDetail | null> {
-  if (!canViewGlobalSettings(user.role)) return null;
-  const branch = await branchRepository.findBranchById(id);
-  if (!branch) return null;
-  const orders = await branchRepository.countBranchOrders(id);
-  return { ...branch, canEditPrefix: orders === 0 };
 }
 
 export async function createBranch(
