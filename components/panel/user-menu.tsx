@@ -1,9 +1,7 @@
-import { logoutAction } from "@/app/(panel)/actions";
-import { LogoutIcon } from "@/components/icons/user-icons";
-import { buttonClassName } from "@/components/ui/button";
 import { ROLE_LABELS } from "@/lib/roles";
 import type { SessionUser } from "@/services/auth";
 
+import { LogoutButton } from "./logout-button";
 import { ProfilePhotoButton } from "./profile-photo-button";
 
 /**
@@ -27,18 +25,7 @@ export function UserMenu({ user }: { user: SessionUser }) {
           </p>
         </div>
       </div>
-      <form action={logoutAction}>
-        <button
-          type="submit"
-          aria-label="Cerrar sesión"
-          className={buttonClassName("danger-outline", "px-3")}
-        >
-          <LogoutIcon className="size-5" />
-          <span className="hidden lg:inline" aria-hidden="true">
-            Cerrar sesión
-          </span>
-        </button>
-      </form>
+      <LogoutButton />
     </div>
   );
 }
