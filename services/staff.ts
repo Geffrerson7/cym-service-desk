@@ -8,6 +8,7 @@ import type {
   StaffCreateInput,
   StaffFilters,
   StaffRole,
+  StaffUpdateInput,
 } from "@/lib/schemas/staff";
 import * as branchRepository from "@/repositories/branch-repository";
 import * as staffRepository from "@/repositories/staff-repository";
@@ -98,6 +99,55 @@ export async function createStaffAccount(
   });
   if (!created) return fail(EMAIL_TAKEN, { email: EMAIL_TAKEN });
   return ok(created);
+}
+
+/**
+ * Edita nombre, correo y rol. Un técnico con órdenes activas no puede dejar de
+ * ser técnico: primero se reasignan sus órdenes (misma regla que al cambiarlo
+ * de sucursal o desactivarlo).
+ */
+export async function updateStaffAccount(
+  user: SessionUser,
+  id: string,
+  input: StaffUpdateInput,
+): Promise<ActionResult<null>> {
+  const denied = checkGlobalSettingsMutation(user.role);
+  if (denied) return fail(denied);
+
+  const member = await staffRepository.findStaffMember(id);
+  if (!member || !isStaffRole(member.role)) return fail(NOT_FOUND);
+
+  if (member.role === "TECNICO" && input.role !== "TECNICO") {
+    const blocked = await blockIfTechnicianHasActiveOrders(member);
+    if (blocked) return blocked;
+  }
+
+  const updated = await staffRepository.updateStaffAccount(id, input);
+  if (!updated) return fail(EMAIL_TAKEN, { email: EMAIL_TAKEN });
+  return ok(null);
+}
+
+/**
+ * Restablece la contraseña de una cuenta del personal (no hay recuperación por
+ * correo). Se cierran todas sus sesiones abiertas.
+ */
+export async function resetStaffPassword(
+  user: SessionUser,
+  id: string,
+  password: string,
+): Promise<ActionResult<null>> {
+  const denied = checkGlobalSettingsMutation(user.role);
+  if (denied) return fail(denied);
+
+  const member = await staffRepository.findStaffMember(id);
+  if (!member || !isStaffRole(member.role)) return fail(NOT_FOUND);
+
+  // El mismo algoritmo que Better Auth usa al iniciar sesión.
+  const context = await auth.$context;
+  const passwordHash = await context.password.hash(password);
+  const updated = await staffRepository.resetStaffPassword(id, passwordHash);
+  if (!updated) return fail("La cuenta no tiene contraseña para restablecer.");
+  return ok(null);
 }
 
 export async function changeStaffBranch(

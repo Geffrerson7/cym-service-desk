@@ -11,6 +11,8 @@ const staffRepo = vi.hoisted(() => ({
   createStaffAccount: vi.fn(),
   updateStaffBranch: vi.fn(),
   setStaffActive: vi.fn(),
+  updateStaffAccount: vi.fn(),
+  resetStaffPassword: vi.fn(),
 }));
 const branchRepo = vi.hoisted(() => ({
   findBranchById: vi.fn(),
@@ -29,7 +31,9 @@ const {
   changeStaffBranch,
   createStaffAccount,
   listStaff,
+  resetStaffPassword,
   setStaffActive,
+  updateStaffAccount,
 } = await import("@/services/staff");
 
 const admin: SessionUser = {
@@ -68,6 +72,8 @@ beforeEach(() => {
   staffRepo.findStaffMember.mockResolvedValue(technician);
   staffRepo.findActiveOrderNumbersForTechnician.mockResolvedValue([]);
   staffRepo.createStaffAccount.mockResolvedValue({ id: "nuevo" });
+  staffRepo.updateStaffAccount.mockResolvedValue({ id: "t1" });
+  staffRepo.resetStaffPassword.mockResolvedValue(true);
 });
 
 describe("createStaffAccount (HU-03, criterios 1 y 2)", () => {
@@ -247,5 +253,133 @@ describe("listStaff (HU-03, criterio 3)", () => {
 
   it("el administrador de sucursal no ve el listado", async () => {
     await expect(listStaff(branchAdmin, {}, 1)).resolves.toBeNull();
+  });
+});
+
+describe("updateStaffAccount (edición de nombre, correo y rol)", () => {
+  const changes = {
+    name: "Luis Técnico Ríos",
+    email: "luis.rios@cym.pe",
+    role: "TECNICO" as const,
+  };
+
+  it("actualiza nombre y correo", async () => {
+    await expect(updateStaffAccount(admin, "t1", changes)).resolves.toEqual({
+      ok: true,
+      data: null,
+    });
+    expect(staffRepo.updateStaffAccount).toHaveBeenCalledWith("t1", changes);
+  });
+
+  it("no permite un correo que ya usa otra cuenta", async () => {
+    staffRepo.updateStaffAccount.mockResolvedValue(null);
+    await expect(
+      updateStaffAccount(admin, "t1", changes),
+    ).resolves.toMatchObject({
+      ok: false,
+      fieldErrors: { email: "Ya existe una cuenta con este correo." },
+    });
+  });
+
+  it("un técnico con órdenes activas no puede dejar de ser técnico", async () => {
+    staffRepo.findActiveOrderNumbersForTechnician.mockResolvedValue([
+      "TRU-000004",
+    ]);
+    await expect(
+      updateStaffAccount(admin, "t1", { ...changes, role: "ADMIN_SUCURSAL" }),
+    ).resolves.toEqual({
+      ok: false,
+      error: `${REASSIGN_ACTIVE_ORDERS}: TRU-000004.`,
+    });
+    expect(staffRepo.updateStaffAccount).not.toHaveBeenCalled();
+  });
+
+  it("si sigue siendo técnico, se edita aunque tenga órdenes activas", async () => {
+    staffRepo.findActiveOrderNumbersForTechnician.mockResolvedValue([
+      "TRU-000004",
+    ]);
+    await expect(
+      updateStaffAccount(admin, "t1", changes),
+    ).resolves.toMatchObject({ ok: true });
+    expect(
+      staffRepo.findActiveOrderNumbersForTechnician,
+    ).not.toHaveBeenCalled();
+  });
+
+  it("un administrador de sucursal puede pasar a técnico", async () => {
+    staffRepo.findStaffMember.mockResolvedValue({
+      ...technician,
+      role: "ADMIN_SUCURSAL",
+    });
+    await expect(
+      updateStaffAccount(admin, "t1", changes),
+    ).resolves.toMatchObject({ ok: true });
+  });
+
+  it("no edita cuentas que no son del personal de sucursal", async () => {
+    staffRepo.findStaffMember.mockResolvedValue({
+      ...technician,
+      role: "ADMIN_GENERAL",
+    });
+    await expect(
+      updateStaffAccount(admin, "t1", changes),
+    ).resolves.toMatchObject({ ok: false });
+    staffRepo.findStaffMember.mockResolvedValue(null);
+    await expect(
+      updateStaffAccount(admin, "t1", changes),
+    ).resolves.toMatchObject({ ok: false });
+    expect(staffRepo.updateStaffAccount).not.toHaveBeenCalled();
+  });
+
+  it("solo el administrador general edita (la demo es de solo lectura)", async () => {
+    await expect(updateStaffAccount(demo, "t1", changes)).resolves.toEqual({
+      ok: false,
+      error: DEMO_READ_ONLY,
+    });
+    await expect(
+      updateStaffAccount(branchAdmin, "t1", changes),
+    ).resolves.toEqual({ ok: false, error: FORBIDDEN });
+    expect(staffRepo.updateStaffAccount).not.toHaveBeenCalled();
+  });
+});
+
+describe("resetStaffPassword", () => {
+  it("guarda la contraseña cifrada por Better Auth (el repositorio cierra sus sesiones)", async () => {
+    await expect(
+      resetStaffPassword(admin, "t1", "nueva-clave-1"),
+    ).resolves.toEqual({ ok: true, data: null });
+    expect(hash).toHaveBeenCalledWith("nueva-clave-1");
+    expect(staffRepo.resetStaffPassword).toHaveBeenCalledWith(
+      "t1",
+      "hash(nueva-clave-1)",
+    );
+  });
+
+  it("solo para cuentas del personal de sucursal con contraseña", async () => {
+    staffRepo.findStaffMember.mockResolvedValue({
+      ...technician,
+      role: "ADMIN_GENERAL",
+    });
+    await expect(
+      resetStaffPassword(admin, "t1", "nueva-clave-1"),
+    ).resolves.toMatchObject({ ok: false });
+    expect(staffRepo.resetStaffPassword).not.toHaveBeenCalled();
+
+    staffRepo.findStaffMember.mockResolvedValue(technician);
+    staffRepo.resetStaffPassword.mockResolvedValue(false);
+    await expect(
+      resetStaffPassword(admin, "t1", "nueva-clave-1"),
+    ).resolves.toMatchObject({ ok: false });
+  });
+
+  it("solo el administrador general (la demo es de solo lectura)", async () => {
+    await expect(
+      resetStaffPassword(demo, "t1", "nueva-clave-1"),
+    ).resolves.toEqual({ ok: false, error: DEMO_READ_ONLY });
+    await expect(
+      resetStaffPassword(branchAdmin, "t1", "nueva-clave-1"),
+    ).resolves.toEqual({ ok: false, error: FORBIDDEN });
+    expect(hash).not.toHaveBeenCalled();
+    expect(staffRepo.resetStaffPassword).not.toHaveBeenCalled();
   });
 });

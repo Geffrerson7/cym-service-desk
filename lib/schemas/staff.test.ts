@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { staffCreateSchema } from "@/lib/schemas/staff";
+import {
+  staffCreateSchema,
+  staffPasswordSchema,
+  staffUpdateSchema,
+} from "@/lib/schemas/staff";
 
 const valid = {
   name: "Rosa Quispe",
@@ -41,4 +45,44 @@ describe("staffCreateSchema (HU-03, criterio 1)", () => {
       );
     },
   );
+});
+
+describe("staffUpdateSchema (edición)", () => {
+  it("normaliza el correo y exige nombre, correo y rol", () => {
+    expect(
+      staffUpdateSchema.parse({
+        name: " Ana ",
+        email: " Ana@CYM.pe ",
+        role: "TECNICO",
+      }),
+    ).toEqual({ name: "Ana", email: "ana@cym.pe", role: "TECNICO" });
+    expect(
+      staffUpdateSchema.safeParse({ name: "", email: "x", role: "DEMO" })
+        .success,
+    ).toBe(false);
+  });
+
+  it("no permite convertir una cuenta en administrador general ni demo", () => {
+    for (const role of ["ADMIN_GENERAL", "DEMO"]) {
+      expect(
+        staffUpdateSchema.safeParse({ name: "Ana", email: "a@cym.pe", role })
+          .success,
+      ).toBe(false);
+    }
+  });
+});
+
+describe("staffPasswordSchema (restablecer contraseña)", () => {
+  function errorOf(password: string) {
+    const result = staffPasswordSchema.safeParse({ password });
+    return result.success ? null : result.error.issues[0]?.message;
+  }
+
+  it("exige al menos 8 caracteres", () => {
+    expect(errorOf("")).toBe("Ingresa la nueva contraseña.");
+    expect(errorOf("corta")).toBe(
+      "La contraseña debe tener al menos 8 caracteres.",
+    );
+    expect(errorOf("clave-segura")).toBeNull();
+  });
 });

@@ -3,7 +3,11 @@ import { randomUUID } from "node:crypto";
 import { isUniqueViolation } from "@/db/errors";
 import { prisma } from "@/db/prisma";
 import type { OrderStatus } from "@/generated/prisma/enums";
-import type { StaffFilters, StaffRole } from "@/lib/schemas/staff";
+import type {
+  StaffFilters,
+  StaffRole,
+  StaffUpdateInput,
+} from "@/lib/schemas/staff";
 
 const STAFF_ROLES: StaffRole[] = ["ADMIN_SUCURSAL", "TECNICO"];
 
@@ -109,6 +113,41 @@ export async function createStaffAccount(data: NewStaffAccount) {
     if (isUniqueViolation(error)) return null;
     throw error;
   }
+}
+
+/**
+ * Actualiza nombre, correo y rol. El correo vive solo en la tabla de usuarios
+ * (Better Auth lo usa para iniciar sesión). Devuelve null si el correo ya existe.
+ */
+export async function updateStaffAccount(id: string, data: StaffUpdateInput) {
+  try {
+    return await prisma.user.update({
+      where: { id },
+      data: { name: data.name, email: data.email, role: data.role },
+      select: { id: true },
+    });
+  } catch (error) {
+    if (isUniqueViolation(error)) return null;
+    throw error;
+  }
+}
+
+/**
+ * Cambia la contraseña de la cuenta "credential" de Better Auth y revoca todas
+ * sus sesiones en la misma transacción. false si la cuenta no tiene contraseña.
+ */
+export async function resetStaffPassword(
+  userId: string,
+  passwordHash: string,
+): Promise<boolean> {
+  const [updated] = await prisma.$transaction([
+    prisma.account.updateMany({
+      where: { userId, providerId: "credential" },
+      data: { password: passwordHash },
+    }),
+    prisma.session.deleteMany({ where: { userId } }),
+  ]);
+  return updated.count > 0;
 }
 
 export async function updateStaffBranch(id: string, branchId: string) {
