@@ -7,8 +7,19 @@ type InputProps = InputHTMLAttributes<HTMLInputElement> & {
   error?: string;
 };
 
-export function Input({ id, label, error, className, ...props }: InputProps) {
+export function Input({
+  id,
+  label,
+  error,
+  className,
+  "aria-describedby": describedBy,
+  ...props
+}: InputProps) {
   const errorId = `${id}-error`;
+  // Une la ayuda que llega por props con el mensaje de error.
+  const ariaDescribedBy =
+    [describedBy, error ? errorId : undefined].filter(Boolean).join(" ") ||
+    undefined;
   return (
     <div className="flex flex-col gap-1.5">
       <label htmlFor={id} className="text-sm font-medium text-fg">
@@ -17,7 +28,7 @@ export function Input({ id, label, error, className, ...props }: InputProps) {
       <input
         id={id}
         aria-invalid={error ? true : undefined}
-        aria-describedby={error ? errorId : undefined}
+        aria-describedby={ariaDescribedBy}
         className={`min-h-11 rounded-lg border border-line bg-card px-3 text-fg placeholder:text-fg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface focus-visible:outline-none disabled:bg-muted aria-invalid:border-danger ${className ?? ""}`}
         {...props}
       />
