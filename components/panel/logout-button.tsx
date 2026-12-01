@@ -5,6 +5,7 @@ import { useActionState, useEffect } from "react";
 import { logoutAction } from "@/app/(panel)/actions";
 import { LogoutIcon } from "@/components/icons/user-icons";
 import { buttonClassName } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
 
 /**
@@ -25,9 +26,14 @@ export function LogoutButton() {
         type="submit"
         aria-label={isPending ? "Cerrando sesión…" : "Cerrar sesión"}
         disabled={isPending}
+        aria-busy={isPending || undefined}
         className={buttonClassName("danger-outline", "px-3")}
       >
-        <LogoutIcon className="size-5" />
+        {isPending ? (
+          <Spinner className="size-5" />
+        ) : (
+          <LogoutIcon className="size-5" />
+        )}
         <span className="hidden lg:inline" aria-hidden="true">
           {isPending ? "Cerrando sesión…" : "Cerrar sesión"}
         </span>

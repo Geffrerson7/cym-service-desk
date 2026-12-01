@@ -15,6 +15,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Radio } from "@/components/ui/radio";
 import { Select } from "@/components/ui/select";
+import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { useFormValidation } from "@/components/ui/use-form-validation";
 import type { ActionResult } from "@/lib/action-result";
@@ -281,7 +282,12 @@ export function OrderForm({
               className="text-sm text-fg-muted"
               role="status"
             >
-              {customerStatus === "searching" ? "Buscando cliente…" : null}
+              {customerStatus === "searching" ? (
+                <span className="inline-flex items-center gap-1.5">
+                  <Spinner className="size-3.5" />
+                  Buscando cliente…
+                </span>
+              ) : null}
               {customerStatus === "found"
                 ? "Cliente registrado: se completaron sus datos."
                 : null}
@@ -423,7 +429,8 @@ export function OrderForm({
         </Button>
         <Button
           type="submit"
-          disabled={isPending || !isValid || customerStatus === "searching"}
+          disabled={!isValid || customerStatus === "searching"}
+          pending={isPending}
         >
           {isPending ? "Guardando…" : "Registrar orden"}
         </Button>

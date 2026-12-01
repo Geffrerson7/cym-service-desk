@@ -4,6 +4,7 @@ import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 
 import { CloseIcon } from "@/components/icons/close-icon";
+import { Spinner } from "@/components/ui/spinner";
 import { shrinkPhoto } from "@/lib/client-image";
 import {
   EVIDENCE_ACCEPT,
@@ -122,7 +123,11 @@ export function PhotoPicker({
           className="block w-full text-sm text-fg-muted file:mr-3 file:min-h-11 file:cursor-pointer file:rounded-lg file:border file:border-line file:bg-card file:px-4 file:text-sm file:font-medium file:text-fg hover:file:bg-muted disabled:cursor-not-allowed disabled:opacity-60"
         />
         {isProcessing ? (
-          <p className="text-sm text-fg-muted" role="status">
+          <p
+            className="inline-flex items-center gap-1.5 text-sm text-fg-muted"
+            role="status"
+          >
+            <Spinner className="size-3.5" />
             Preparando fotos…
           </p>
         ) : null}

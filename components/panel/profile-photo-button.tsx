@@ -176,7 +176,8 @@ function ProfilePhotoForm({
           </Button>
           <Button
             type="submit"
-            disabled={readOnly || isPending || !file || Boolean(fileError)}
+            disabled={readOnly || isRemoving || !file || Boolean(fileError)}
+            pending={isSaving}
           >
             {isSaving ? "Guardando…" : "Guardar foto"}
           </Button>
@@ -195,7 +196,8 @@ function ProfilePhotoForm({
             <Button
               type="submit"
               variant="ghost"
-              disabled={readOnly || isPending}
+              disabled={readOnly || isSaving}
+              pending={isRemoving}
               className="-ml-2 text-danger hover:text-danger"
             >
               {isRemoving ? "Quitando…" : "Quitar foto"}

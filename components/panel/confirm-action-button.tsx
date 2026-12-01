@@ -117,7 +117,7 @@ function ConfirmForm({
         <Button variant="secondary" onClick={onCancel} disabled={isPending}>
           Cancelar
         </Button>
-        <Button type="submit" variant={confirmVariant} disabled={isPending}>
+        <Button type="submit" variant={confirmVariant} pending={isPending}>
           {isPending ? "Guardando…" : confirmLabel}
         </Button>
       </div>

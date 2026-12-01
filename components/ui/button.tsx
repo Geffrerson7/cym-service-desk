@@ -1,5 +1,7 @@
 import type { ButtonHTMLAttributes } from "react";
 
+import { Spinner } from "./spinner";
+
 export type ButtonVariant =
   "primary" | "secondary" | "danger" | "danger-outline" | "ghost";
 
@@ -27,19 +29,29 @@ export function buttonClassName(
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: ButtonVariant;
+  /** Acción en curso: muestra el spinner junto al texto y deshabilita el botón. */
+  pending?: boolean;
 };
 
 export function Button({
   variant = "primary",
   className,
   type = "button",
+  pending = false,
+  disabled,
+  children,
   ...props
 }: ButtonProps) {
   return (
     <button
       type={type}
       className={buttonClassName(variant, className)}
+      disabled={pending || disabled}
+      aria-busy={pending || undefined}
       {...props}
-    />
+    >
+      {pending ? <Spinner /> : null}
+      {children}
+    </button>
   );
 }
