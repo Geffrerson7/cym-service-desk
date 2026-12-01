@@ -1,0 +1,323 @@
+import type { Metadata } from "next";
+import { headers } from "next/headers";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { type ReactNode, Suspense } from "react";
+
+import { OrderStatusBadge } from "@/components/order-status-badge";
+import { NoAccess } from "@/components/panel/no-access";
+import { Alert } from "@/components/ui/alert";
+import { buttonClassName } from "@/components/ui/button";
+import { CUSTOMER_NAME_LABELS } from "@/lib/customer-document";
+import { formatLimaDateTime } from "@/lib/dates";
+import {
+  describeAccessories,
+  describeConditions,
+  ORDER_EVENT_LABELS,
+  ORDER_TYPE_LABELS,
+} from "@/lib/order-labels";
+import { qrSvg } from "@/lib/qr";
+import { appOrigin } from "@/lib/request";
+import { formatSchedule } from "@/lib/schedule";
+import { requireUser } from "@/services/auth";
+import { ORDER_NO_ACCESS } from "@/services/authorization";
+import {
+  getOrderDetail,
+  listAssignableTechnicians,
+  type OrderDetail,
+} from "@/services/orders";
+
+import { backToListHref } from "../list-query";
+import { AssignTechnicianButton } from "./assign-technician-button";
+import { CopyLinkButton } from "./copy-link-button";
+import { PhotoGallery } from "./photo-gallery";
+
+export const metadata: Metadata = { title: "Detalle de la orden" };
+
+export default function OrderDetailPage({
+  params,
+  searchParams,
+}: PageProps<"/ordenes/[id]">) {
+  return (
+    <Suspense fallback={<DetailSkeleton />}>
+      <Detail params={params} searchParams={searchParams} />
+    </Suspense>
+  );
+}
+
+async function Detail({
+  params,
+  searchParams,
+}: {
+  params: PageProps<"/ordenes/[id]">["params"];
+  searchParams: PageProps<"/ordenes/[id]">["searchParams"];
+}) {
+  const [{ id }, query, user] = await Promise.all([
+    params,
+    searchParams,
+    requireUser(),
+  ]);
+  const backHref = backToListHref(query.volver);
+  const result = await getOrderDetail(user, id);
+  if (result.status === "not_found") notFound();
+  if (result.status === "forbidden") {
+    return (
+      <div className="flex flex-col gap-4">
+        <BackLink href={backHref} />
+        <NoAccess message={ORDER_NO_ACCESS} />
+      </div>
+    );
+  }
+
+  const order = result.order;
+  const technicians = order.permissions.showAssign
+    ? ((await listAssignableTechnicians(user, order.id)) ?? [])
+    : [];
+
+  return (
+    <div className="flex flex-col gap-6">
+      <BackLink href={backHref} />
+
+      <header className="flex flex-col gap-3 rounded-2xl border border-line bg-card p-5 sm:flex-row sm:items-start sm:justify-between">
+        <div className="flex flex-col gap-1">
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="font-mono text-2xl font-semibold text-fg">
+              {order.number}
+            </h1>
+            <OrderStatusBadge status={order.status} />
+          </div>
+          <p className="text-sm text-fg-muted">
+            {ORDER_TYPE_LABELS[order.type]} · Ingresó el{" "}
+            {formatLimaDateTime(order.receivedAt)} · Sucursal{" "}
+            {order.branch.name}
+          </p>
+          <p className="text-sm text-fg-muted">
+            Registrada por {order.createdByName}
+          </p>
+        </div>
+        {order.trackingPath ? (
+          <Link
+            href={`/ordenes/${order.id}/imprimir`}
+            className={buttonClassName("secondary")}
+          >
+            Imprimir
+          </Link>
+        ) : null}
+      </header>
+
+      <div className="grid gap-6 lg:grid-cols-[2fr_1fr]">
+        <div className="flex flex-col gap-6">
+          <Panel title="Cliente">
+            <Fields>
+              <Field label={CUSTOMER_NAME_LABELS[order.customer.documentType]}>
+                {order.customer.name}
+              </Field>
+              {order.customer.documentNumber ? (
+                <Field label={order.customer.documentType} mono>
+                  {order.customer.documentNumber}
+                </Field>
+              ) : null}
+              {order.customer.whatsapp ? (
+                <Field label="WhatsApp" mono>
+                  {order.customer.whatsapp}
+                </Field>
+              ) : null}
+              {order.customer.documentNumber ? (
+                <Field label="Correo">
+                  {order.customer.email ?? "Sin correo"}
+                </Field>
+              ) : null}
+            </Fields>
+          </Panel>
+
+          <Panel title="Equipo y falla">
+            <Fields>
+              <Field label="Tipo de equipo">{order.equipment.typeName}</Field>
+              <Field label="Marca">{order.equipment.brand ?? "—"}</Field>
+              <Field label="Modelo">{order.equipment.model ?? "—"}</Field>
+              <Field label="N.° de serie" mono>
+                {order.equipment.serialNumber ?? "—"}
+              </Field>
+            </Fields>
+            <dl>
+              <Field label="Falla reportada">
+                <span className="whitespace-pre-line">
+                  {order.reportedFault}
+                </span>
+              </Field>
+            </dl>
+          </Panel>
+
+          <Panel title="Accesorios y estado físico">
+            <dl className="flex flex-col gap-4">
+              <Field label="Accesorios">
+                {describeAccessories(order.accessories, order.accessoriesOther)}
+              </Field>
+              <Field label="Estado físico">
+                {describeConditions(order.physicalConditions)}
+              </Field>
+              {order.physicalNotes ? (
+                <Field label="Observaciones">
+                  <span className="whitespace-pre-line">
+                    {order.physicalNotes}
+                  </span>
+                </Field>
+              ) : null}
+            </dl>
+            <PhotosBlock order={order} />
+          </Panel>
+
+          <Panel title="Historial">
+            <ol className="flex flex-col gap-3">
+              {order.events.map((event) => (
+                <li
+                  key={event.id}
+                  className="border-l-2 border-line pl-3 text-sm"
+                >
+                  <p className="font-medium text-fg">
+                    {ORDER_EVENT_LABELS[event.type]}
+                  </p>
+                  {event.detail ? (
+                    <p className="text-fg">{event.detail}</p>
+                  ) : null}
+                  <p className="text-fg-muted">
+                    {event.actorName} · {formatLimaDateTime(event.createdAt)}
+                  </p>
+                </li>
+              ))}
+            </ol>
+          </Panel>
+        </div>
+
+        <div className="flex flex-col gap-6">
+          <Panel title="Técnico">
+            <p
+              className={
+                order.technician ? "font-medium text-fg" : "text-fg-muted"
+              }
+            >
+              {order.technician?.name ?? "Sin asignar"}
+            </p>
+            {order.permissions.showAssign ? (
+              <AssignTechnicianButton
+                orderId={order.id}
+                orderNumber={order.number}
+                current={order.technician}
+                technicians={technicians}
+                willStartDiagnosis={order.status === "INGRESADO"}
+                disabled={!order.permissions.canAssign}
+              />
+            ) : null}
+          </Panel>
+
+          {order.trackingPath ? (
+            <TrackingPanel trackingPath={order.trackingPath} />
+          ) : null}
+
+          <Panel title="Sucursal">
+            <p className="font-medium text-fg">{order.branch.name}</p>
+            <p className="text-sm text-fg-muted">{order.branch.address}</p>
+            <p className="font-mono text-sm text-fg-muted">
+              WhatsApp {order.branch.whatsapp}
+            </p>
+            <p className="text-sm text-fg-muted">
+              {formatSchedule(order.branch.schedule)}
+            </p>
+          </Panel>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+async function TrackingPanel({ trackingPath }: { trackingPath: string }) {
+  const url = `${appOrigin(await headers())}${trackingPath}`;
+  const svg = await qrSvg(url);
+  return (
+    <Panel title="Seguimiento del cliente">
+      <div
+        role="img"
+        aria-label="Código QR del enlace de seguimiento"
+        className="size-40 self-center overflow-hidden rounded-lg [&>svg]:size-full"
+        // SVG generado en el servidor a partir de nuestro propio enlace.
+        dangerouslySetInnerHTML={{ __html: svg }}
+      />
+      <p className="text-sm break-all text-fg-muted">{url}</p>
+      <CopyLinkButton url={url} />
+    </Panel>
+  );
+}
+
+function PhotosBlock({ order }: { order: OrderDetail }) {
+  if (order.photos.length > 0) {
+    return (
+      <div className="flex flex-col gap-2">
+        <p className="text-sm text-fg-muted">Fotos al ingresar</p>
+        <PhotoGallery photos={order.photos} />
+      </div>
+    );
+  }
+  if (order.hiddenPhotoCount > 0) {
+    return (
+      <Alert variant="info">
+        Esta orden tiene {order.hiddenPhotoCount} foto(s), pero no se pueden
+        mostrar en este momento.
+      </Alert>
+    );
+  }
+  return <p className="text-sm text-fg-muted">Sin fotos.</p>;
+}
+
+function BackLink({ href }: { href: string }) {
+  return (
+    <Link
+      href={href}
+      className="inline-flex min-h-11 w-fit items-center gap-1 rounded-lg text-sm font-medium text-accent-ink hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface focus-visible:outline-none"
+    >
+      <span aria-hidden="true">←</span> Volver al listado
+    </Link>
+  );
+}
+
+function Panel({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="flex flex-col gap-4 rounded-2xl border border-line bg-card p-5">
+      <h2 className="text-base font-semibold text-fg">{title}</h2>
+      {children}
+    </section>
+  );
+}
+
+function Fields({ children }: { children: ReactNode }) {
+  return <dl className="grid gap-4 sm:grid-cols-2">{children}</dl>;
+}
+
+function Field({
+  label,
+  mono = false,
+  children,
+}: {
+  label: string;
+  mono?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex flex-col gap-0.5">
+      <dt className="text-sm text-fg-muted">{label}</dt>
+      <dd className={mono ? "font-mono text-fg" : "text-fg"}>{children}</dd>
+    </div>
+  );
+}
+
+function DetailSkeleton() {
+  return (
+    <div className="flex flex-col gap-6" aria-hidden="true">
+      <div className="h-11 w-40 animate-pulse rounded bg-muted" />
+      <div className="h-24 animate-pulse rounded-2xl bg-muted" />
+      <div className="grid gap-6 lg:grid-cols-[2fr_1fr]">
+        <div className="h-96 animate-pulse rounded-2xl bg-muted" />
+        <div className="h-72 animate-pulse rounded-2xl bg-muted" />
+      </div>
+    </div>
+  );
+}
