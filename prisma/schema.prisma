@@ -47,6 +47,12 @@ enum OrderStatus {
 // Enums técnicos (en inglés)
 // ─────────────────────────────────────────────────────────────
 
+/// Documento del cliente: persona (DNI) o empresa (RUC, con razón social).
+enum CustomerDocumentType {
+  DNI
+  RUC
+}
+
 /// Tipo de atención con que ingresa el equipo.
 enum OrderType {
   SERVICE // Servicio técnico
@@ -272,19 +278,24 @@ model Branch {
   @@map("branch")
 }
 
-/// Cliente global de la empresa (sin cuenta). El DNI es único e inmutable.
+/// Cliente global de la empresa (sin cuenta). El documento (DNI o RUC) es único e inmutable.
 model Customer {
-  id       String  @id @default(cuid())
-  name     String
-  dni      String  @unique @db.VarChar(8)
-  whatsapp String
-  email    String?
+  id             String               @id @default(cuid())
+  documentType   CustomerDocumentType @default(DNI)
+  /// 8 dígitos (DNI) u 11 dígitos (RUC).
+  documentNumber String               @db.VarChar(11)
+  /// Nombre completo (DNI) o razón social (RUC).
+  name           String
+  whatsapp       String
+  email          String?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   orders ServiceOrder[]
 
+  @@unique([documentType, documentNumber])
+  @@index([documentNumber])
   @@index([name])
   @@index([whatsapp])
   @@map("customer")
