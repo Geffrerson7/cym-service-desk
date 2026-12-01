@@ -1,0 +1,114 @@
+import { randomUUID } from "node:crypto";
+
+import { isUniqueViolation } from "@/db/errors";
+import { prisma } from "@/db/prisma";
+import type { OrderStatus } from "@/generated/prisma/enums";
+import type { StaffFilters, StaffRole } from "@/lib/schemas/staff";
+
+const STAFF_ROLES: StaffRole[] = ["ADMIN_SUCURSAL", "TECNICO"];
+
+export function listStaff(filters: StaffFilters) {
+  return prisma.user.findMany({
+    where: {
+      role: filters.role ?? { in: STAFF_ROLES },
+      ...(filters.branchId ? { branchId: filters.branchId } : {}),
+    },
+    orderBy: [{ isActive: "desc" }, { name: "asc" }],
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      role: true,
+      isActive: true,
+      branchId: true,
+      branch: { select: { name: true } },
+    },
+  });
+}
+
+export function findStaffMember(id: string) {
+  return prisma.user.findUnique({
+    where: { id },
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      role: true,
+      isActive: true,
+      branchId: true,
+      branch: { select: { name: true } },
+    },
+  });
+}
+
+/** Números de las órdenes asignadas al técnico que no están en un estado final. */
+export async function findActiveOrderNumbersForTechnician(
+  technicianId: string,
+  finalStatuses: readonly OrderStatus[],
+): Promise<string[]> {
+  const orders = await prisma.serviceOrder.findMany({
+    where: { technicianId, status: { notIn: [...finalStatuses] } },
+    orderBy: { number: "asc" },
+    select: { number: true },
+  });
+  return orders.map((order) => order.number);
+}
+
+type NewStaffAccount = {
+  name: string;
+  email: string;
+  role: StaffRole;
+  branchId: string;
+  passwordHash: string;
+};
+
+/**
+ * Crea el usuario y su cuenta "credential" de Better Auth en una transacción.
+ * Devuelve null si el correo ya existe (restricción única).
+ */
+export async function createStaffAccount(data: NewStaffAccount) {
+  const userId = randomUUID();
+  try {
+    await prisma.$transaction([
+      prisma.user.create({
+        data: {
+          id: userId,
+          name: data.name,
+          email: data.email,
+          emailVerified: true,
+          role: data.role,
+          branchId: data.branchId,
+        },
+      }),
+      prisma.account.create({
+        data: {
+          id: randomUUID(),
+          userId,
+          accountId: userId,
+          providerId: "credential",
+          password: data.passwordHash,
+        },
+      }),
+    ]);
+    return { id: userId };
+  } catch (error) {
+    if (isUniqueViolation(error)) return null;
+    throw error;
+  }
+}
+
+export async function updateStaffBranch(id: string, branchId: string) {
+  await prisma.user.update({ where: { id }, data: { branchId } });
+}
+
+/** Al desactivar, revoca todas las sesiones de la cuenta en la misma transacción. */
+export async function setStaffActive(id: string, isActive: boolean) {
+  if (isActive) {
+    await prisma.user.update({ where: { id }, data: { isActive } });
+    return;
+  }
+  await prisma.$transaction([
+    prisma.user.update({ where: { id }, data: { isActive } }),
+    prisma.session.deleteMany({ where: { userId: id } }),
+  ]);
+}
