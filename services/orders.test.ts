@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { OrderStatus } from "@/generated/prisma/enums";
 import type { OrderCreateInput } from "@/lib/schemas/order";
 import type { SessionUser } from "@/services/auth";
 import { DEMO_READ_ONLY, FORBIDDEN } from "@/services/authorization";
@@ -12,6 +13,8 @@ const orderRepo = vi.hoisted(() => ({
   findOrderForUpdate: vi.fn(),
   assignTechnician: vi.fn(),
   addOrderNote: vi.fn(),
+  listBoardOrders: vi.fn(),
+  changeOrderStatus: vi.fn(),
 }));
 const branchRepo = vi.hoisted(() => ({
   findBranchById: vi.fn(),
@@ -55,6 +58,10 @@ const {
   ORDER_CHANGED,
   addOrderNote,
   NOTE_ON_FINISHED_ORDER,
+  changeOrderStatus,
+  getTechnicianBoard,
+  INVALID_TRANSITION,
+  STATUS_CHANGE_ON_FINISHED_ORDER,
 } = await import("@/services/orders");
 
 const general: SessionUser = {
@@ -764,5 +771,323 @@ describe("addOrderNote (HU-13, criterios 1 y 4)", () => {
     await expect(addOrderNote(technician, "x", "Nota")).resolves.toMatchObject({
       ok: false,
     });
+  });
+});
+
+describe("changeOrderStatus (HU-14 y clasificación de garantía de la HU-17)", () => {
+  const assigned = {
+    id: "o1",
+    number: "TRU-000001",
+    status: "EN_DIAGNOSTICO",
+    branchId: "b1",
+    technicianId: "t1",
+    technician: { name: "Luis Técnico" },
+  };
+  const change = (
+    action: string,
+    detail: string | null = null,
+    expectedStatus: OrderStatus = "EN_DIAGNOSTICO",
+  ) => ({ action, expectedStatus, detail });
+
+  beforeEach(() => {
+    orderRepo.findOrderForUpdate.mockResolvedValue(assigned);
+    orderRepo.changeOrderStatus.mockResolvedValue(true);
+  });
+
+  it("servicio directo pasa a EN_REPARACION y queda en el historial", async () => {
+    await expect(
+      changeOrderStatus(technician, "o1", change("DIRECT_SERVICE")),
+    ).resolves.toEqual({ ok: true, data: { status: "EN_REPARACION" } });
+    expect(orderRepo.changeOrderStatus).toHaveBeenCalledWith({
+      orderId: "o1",
+      actorId: "t1",
+      expected: { status: "EN_DIAGNOSTICO", technicianId: "t1" },
+      toStatus: "EN_REPARACION",
+      detail: "Servicio directo.",
+      warrantyCause: undefined,
+    });
+  });
+
+  it("sin solución exige el diagnóstico y lo guarda como detalle (criterio 3)", async () => {
+    await expect(
+      changeOrderStatus(technician, "o1", change("NO_SOLUTION", "   ")),
+    ).resolves.toEqual({
+      ok: false,
+      error: "Escribe el diagnóstico.",
+      fieldErrors: { detail: "Escribe el diagnóstico." },
+    });
+    expect(orderRepo.changeOrderStatus).not.toHaveBeenCalled();
+
+    await expect(
+      changeOrderStatus(
+        technician,
+        "o1",
+        change("NO_SOLUTION", "Placa madre en corto."),
+      ),
+    ).resolves.toEqual({ ok: true, data: { status: "LISTO_PARA_ENTREGA" } });
+    expect(orderRepo.changeOrderStatus).toHaveBeenCalledWith(
+      expect.objectContaining({
+        toStatus: "LISTO_PARA_ENTREGA",
+        detail: "Sin solución: Placa madre en corto.",
+      }),
+    );
+  });
+
+  it("trabajo terminado exige el trabajo realizado (criterios 2 y 3)", async () => {
+    orderRepo.findOrderForUpdate.mockResolvedValue({
+      ...assigned,
+      status: "EN_REPARACION",
+    });
+    await expect(
+      changeOrderStatus(
+        technician,
+        "o1",
+        change("FINISH_WORK", null, "EN_REPARACION"),
+      ),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: "Escribe el trabajo realizado.",
+    });
+    await expect(
+      changeOrderStatus(
+        technician,
+        "o1",
+        change("FINISH_WORK", "Cambio de teclado.", "EN_REPARACION"),
+      ),
+    ).resolves.toEqual({ ok: true, data: { status: "LISTO_PARA_ENTREGA" } });
+  });
+
+  it("rechaza cambios que no están en el cuadro (criterio 4)", async () => {
+    // EN_DIAGNOSTICO no tiene "Trabajo terminado".
+    await expect(
+      changeOrderStatus(technician, "o1", change("FINISH_WORK", "Listo")),
+    ).resolves.toEqual({ ok: false, error: INVALID_TRANSITION });
+    await expect(
+      changeOrderStatus(technician, "o1", change("BORRAR_ORDEN")),
+    ).resolves.toEqual({ ok: false, error: INVALID_TRANSITION });
+    // Aprobar la cotización le corresponde al cliente, no al técnico.
+    orderRepo.findOrderForUpdate.mockResolvedValue({
+      ...assigned,
+      status: "ESPERANDO_APROBACION",
+    });
+    await expect(
+      changeOrderStatus(
+        technician,
+        "o1",
+        change("APPROVE_QUOTE", null, "ESPERANDO_APROBACION"),
+      ),
+    ).resolves.toEqual({ ok: false, error: FORBIDDEN });
+    expect(orderRepo.changeOrderStatus).not.toHaveBeenCalled();
+  });
+
+  it("solo el técnico asignado; DEMO nunca", async () => {
+    await expect(
+      changeOrderStatus(
+        { ...technician, id: "t9" },
+        "o1",
+        change("DIRECT_SERVICE"),
+      ),
+    ).resolves.toEqual({ ok: false, error: FORBIDDEN });
+    await expect(
+      changeOrderStatus(demo, "o1", change("DIRECT_SERVICE")),
+    ).resolves.toEqual({ ok: false, error: DEMO_READ_ONLY });
+    expect(orderRepo.changeOrderStatus).not.toHaveBeenCalled();
+  });
+
+  it("el administrador no hace las acciones del técnico, pero sí las compartidas del reingreso", async () => {
+    await expect(
+      changeOrderStatus(branchAdmin, "o1", change("DIRECT_SERVICE")),
+    ).resolves.toEqual({ ok: false, error: FORBIDDEN });
+
+    orderRepo.findOrderForUpdate.mockResolvedValue({
+      ...assigned,
+      status: "REINGRESO_GARANTIA_SERV",
+    });
+    await expect(
+      changeOrderStatus(
+        branchAdmin,
+        "o1",
+        change("REQUIRE_PARTS", null, "REINGRESO_GARANTIA_SERV"),
+      ),
+    ).resolves.toEqual({ ok: true, data: { status: "ESPERANDO_APROBACION" } });
+    // Administrador de otra sucursal.
+    await expect(
+      changeOrderStatus(
+        { ...branchAdmin, branchId: "b2" },
+        "o1",
+        change("REQUIRE_PARTS", null, "REINGRESO_GARANTIA_SERV"),
+      ),
+    ).resolves.toEqual({ ok: false, error: FORBIDDEN });
+  });
+
+  it("rechaza si la orden cambió mientras la persona la veía", async () => {
+    orderRepo.findOrderForUpdate.mockResolvedValue({
+      ...assigned,
+      status: "EN_REPARACION",
+    });
+    await expect(
+      changeOrderStatus(technician, "o1", change("DIRECT_SERVICE")),
+    ).resolves.toEqual({ ok: false, error: ORDER_CHANGED });
+
+    // Cambio simultáneo detectado al guardar (updateMany con el estado esperado).
+    orderRepo.findOrderForUpdate.mockResolvedValue(assigned);
+    orderRepo.changeOrderStatus.mockResolvedValue(false);
+    await expect(
+      changeOrderStatus(technician, "o1", change("DIRECT_SERVICE")),
+    ).resolves.toEqual({ ok: false, error: ORDER_CHANGED });
+  });
+
+  it("no cambia el estado de una orden entregada o cerrada", async () => {
+    orderRepo.findOrderForUpdate.mockResolvedValue({
+      ...assigned,
+      status: "ENTREGADO",
+    });
+    await expect(
+      changeOrderStatus(
+        technician,
+        "o1",
+        change("DIRECT_SERVICE", null, "ENTREGADO"),
+      ),
+    ).resolves.toEqual({ ok: false, error: STATUS_CHANGE_ON_FINISHED_ORDER });
+  });
+
+  it.each([
+    ["CLASSIFY_MISUSE", "MISUSE", "DERIVADO_A_SERVICIO", "Mal uso"],
+    [
+      "CLASSIFY_SOFTWARE",
+      "SOFTWARE",
+      "DERIVADO_A_SERVICIO",
+      "Problema de software/configuración",
+    ],
+    [
+      "CLASSIFY_FACTORY_DEFECT",
+      "FACTORY_DEFECT",
+      "ENVIADO_A_STA",
+      "Defecto de fábrica",
+    ],
+  ])(
+    "la clasificación %s guarda la causa %s y el motivo (HU-17)",
+    async (action, cause, to, label) => {
+      orderRepo.findOrderForUpdate.mockResolvedValue({
+        ...assigned,
+        status: "EVALUACION_GARANTIA",
+      });
+      await expect(
+        changeOrderStatus(
+          technician,
+          "o1",
+          change(action, null, "EVALUACION_GARANTIA"),
+        ),
+      ).resolves.toMatchObject({
+        ok: false,
+        error: "Escribe el motivo de la clasificación.",
+      });
+      await expect(
+        changeOrderStatus(
+          technician,
+          "o1",
+          change(action, "Revisado.", "EVALUACION_GARANTIA"),
+        ),
+      ).resolves.toEqual({ ok: true, data: { status: to } });
+      expect(orderRepo.changeOrderStatus).toHaveBeenCalledWith(
+        expect.objectContaining({
+          toStatus: to,
+          warrantyCause: cause,
+          detail: `${label}: Revisado.`,
+        }),
+      );
+    },
+  );
+
+  it("orden inexistente", async () => {
+    orderRepo.findOrderForUpdate.mockResolvedValue(null);
+    await expect(
+      changeOrderStatus(technician, "x", change("DIRECT_SERVICE")),
+    ).resolves.toMatchObject({ ok: false });
+  });
+});
+
+describe("getTechnicianBoard (HU-14)", () => {
+  const card = (id: string, status: OrderStatus) => ({
+    id,
+    number: `TRU-00000${id}`,
+    type: "SERVICE",
+    status,
+    isPriority: false,
+    reportedFault: "No enciende",
+    equipmentType: { name: "Laptop" },
+  });
+
+  it("solo para el técnico, con sus órdenes activas", async () => {
+    orderRepo.listBoardOrders.mockResolvedValue([]);
+    await expect(getTechnicianBoard(branchAdmin)).resolves.toBeNull();
+    await expect(getTechnicianBoard(demo)).resolves.toBeNull();
+    await getTechnicianBoard(technician);
+    expect(orderRepo.listBoardOrders).toHaveBeenCalledWith("t1", [
+      "ENTREGADO",
+      "CERRADO_NOTA_CREDITO",
+    ]);
+  });
+
+  it("cada tarjeta trae solo las opciones válidas y las columnas sin acción van con candado", async () => {
+    orderRepo.listBoardOrders.mockResolvedValue([
+      card("1", "EN_DIAGNOSTICO"),
+      card("2", "ESPERANDO_APROBACION"),
+    ]);
+    const board = await getTechnicianBoard(technician);
+    expect(board?.cards[0]?.moves.map((m) => m.action)).toEqual([
+      "DIRECT_SERVICE",
+      "REQUIRE_QUOTE",
+      "NO_SOLUTION",
+    ]);
+    expect(board?.cards[0]?.moves[2]?.detail?.label).toBe("Diagnóstico");
+    // Esperando aprobación: le toca al cliente.
+    expect(board?.cards[1]?.moves).toEqual([]);
+
+    const locked = board?.tabs.flatMap((tab) =>
+      tab.columns
+        .filter((column) => column.locked)
+        .map((column) => column.status),
+    );
+    expect(locked).toEqual([
+      "REINGRESO_GARANTIA_SERV",
+      "INGRESADO_GARANTIA",
+      "EVALUACION_GARANTIA",
+      "ESPERANDO_APROB_STA",
+      "LISTO_ENTREGA_GARANTIA",
+    ]);
+  });
+
+  it("separa las columnas en Servicio técnico y Garantías (RMA)", async () => {
+    orderRepo.listBoardOrders.mockResolvedValue([]);
+    const board = await getTechnicianBoard(technician);
+    expect(
+      board?.tabs.map((tab) => [
+        tab.label,
+        tab.columns.map((column) => column.status),
+      ]),
+    ).toEqual([
+      [
+        "Servicio técnico",
+        [
+          "REINGRESO_GARANTIA_SERV",
+          "EN_DIAGNOSTICO",
+          "EN_REPARACION",
+          "ESPERANDO_APROBACION",
+          "LISTO_PARA_ENTREGA",
+        ],
+      ],
+      [
+        "Garantías (RMA)",
+        [
+          "INGRESADO_GARANTIA",
+          "EVALUACION_GARANTIA",
+          "DERIVADO_A_SERVICIO",
+          "ENVIADO_A_STA",
+          "ESPERANDO_APROB_STA",
+          "LISTO_ENTREGA_GARANTIA",
+        ],
+      ],
+    ]);
   });
 });

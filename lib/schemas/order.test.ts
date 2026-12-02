@@ -7,6 +7,7 @@ import {
   orderCreateWithBranchSchema,
   orderFiltersSchema,
   orderNoteSchema,
+  orderStatusChangeSchema,
 } from "./order";
 
 const valid = {
@@ -225,5 +226,46 @@ describe("orderNoteSchema (HU-13, criterio 2)", () => {
     expect(orderNoteSchema.safeParse({ note: "x".repeat(2001) }).success).toBe(
       false,
     );
+  });
+});
+
+describe("orderStatusChangeSchema (HU-14)", () => {
+  const base = { action: "NO_SOLUTION", expectedStatus: "EN_DIAGNOSTICO" };
+
+  it("exige el texto cuando la acción lo pide", () => {
+    const schema = orderStatusChangeSchema("Escribe el diagnóstico.");
+    const result = schema.safeParse({ ...base, detail: "   " });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0]?.message).toBe("Escribe el diagnóstico.");
+    expect(schema.parse({ ...base, detail: " Placa dañada " }).detail).toBe(
+      "Placa dañada",
+    );
+  });
+
+  it("sin texto obligatorio, el vacío se guarda como null", () => {
+    const parsed = orderStatusChangeSchema(null).parse({
+      ...base,
+      action: "DIRECT_SERVICE",
+      detail: "",
+    });
+    expect(parsed.detail).toBeNull();
+  });
+
+  it("rechaza un estado esperado que no existe y una acción vacía", () => {
+    const schema = orderStatusChangeSchema(null);
+    expect(
+      schema.safeParse({ ...base, expectedStatus: "BORRADO", detail: "" })
+        .success,
+    ).toBe(false);
+    expect(schema.safeParse({ ...base, action: "", detail: "" }).success).toBe(
+      false,
+    );
+  });
+
+  it("limita el texto a 2000 caracteres", () => {
+    const result = orderStatusChangeSchema("Escribe el diagnóstico.").safeParse(
+      { ...base, detail: "x".repeat(2001) },
+    );
+    expect(result.success).toBe(false);
   });
 });

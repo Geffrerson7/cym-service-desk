@@ -137,3 +137,28 @@ export const assignTechnicianSchema = z.object({
 export const orderNoteSchema = z.object({
   note: requiredText("Escribe la nota del trabajo.", 2000),
 });
+
+/**
+ * Cambio de estado (HU-14 y parte de la HU-17). La acción la valida la máquina
+ * de estados en el servidor; `expectedStatus` es el estado que veía la persona
+ * (si la orden cambió mientras tanto, se rechaza). `detailError` es el mensaje
+ * cuando la acción exige texto (sale de services/order-state-machine.ts); el
+ * servidor vuelve a comprobarlo con la acción y el estado reales.
+ */
+export function orderStatusChangeSchema(detailError: string | null) {
+  return z.object({
+    action: z
+      .string({ error: "Elige a qué estado pasa la orden." })
+      .min(1, { error: "Elige a qué estado pasa la orden." }),
+    expectedStatus: z.enum(OrderStatus, {
+      error: "Recarga la página e inténtalo de nuevo.",
+    }),
+    detail: detailError ? requiredText(detailError, 2000) : optionalText(2000),
+  });
+}
+
+export type OrderStatusChangeInput = {
+  action: string;
+  expectedStatus: OrderStatus;
+  detail: string | null;
+};
