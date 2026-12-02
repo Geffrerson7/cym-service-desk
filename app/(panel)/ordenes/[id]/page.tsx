@@ -13,7 +13,6 @@ import { formatLimaDateTime } from "@/lib/dates";
 import {
   describeAccessories,
   describeConditions,
-  ORDER_EVENT_LABELS,
   ORDER_TYPE_LABELS,
 } from "@/lib/order-labels";
 import { qrSvg } from "@/lib/qr";
@@ -30,6 +29,8 @@ import {
 import { backToListHref } from "../list-query";
 import { AssignTechnicianButton } from "./assign-technician-button";
 import { CopyLinkButton } from "./copy-link-button";
+import { NoteForm } from "./note-form";
+import { OrderHistory } from "./order-history";
 import { PhotoGallery } from "./photo-gallery";
 
 export const metadata: Metadata = { title: "Detalle de la orden" };
@@ -168,24 +169,12 @@ async function Detail({
           </Panel>
 
           <Panel title="Historial">
-            <ol className="flex flex-col gap-3">
-              {order.events.map((event) => (
-                <li
-                  key={event.id}
-                  className="border-l-2 border-line pl-3 text-sm"
-                >
-                  <p className="font-medium text-fg">
-                    {ORDER_EVENT_LABELS[event.type]}
-                  </p>
-                  {event.detail ? (
-                    <p className="text-fg">{event.detail}</p>
-                  ) : null}
-                  <p className="text-fg-muted">
-                    {event.actorName} · {formatLimaDateTime(event.createdAt)}
-                  </p>
-                </li>
-              ))}
-            </ol>
+            {order.permissions.canAddNote ? (
+              <div className="border-b border-line pb-4">
+                <NoteForm orderId={order.id} />
+              </div>
+            ) : null}
+            <OrderHistory events={order.events} />
           </Panel>
         </div>
 

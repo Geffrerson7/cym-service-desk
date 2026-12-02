@@ -132,3 +132,8 @@ export const assignTechnicianSchema = z.object({
     .string({ error: "Elige el técnico." })
     .min(1, { error: "Elige el técnico." }),
 });
+
+/** Nota del trabajo realizado (HU-13). No se aceptan notas vacías. */
+export const orderNoteSchema = z.object({
+  note: requiredText("Escribe la nota del trabajo.", 2000),
+});
