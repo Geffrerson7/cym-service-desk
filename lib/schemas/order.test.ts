@@ -6,6 +6,7 @@ import {
   orderCreateSchema,
   orderCreateWithBranchSchema,
   orderFiltersSchema,
+  orderNoteSchema,
 } from "./order";
 
 const valid = {
@@ -201,5 +202,28 @@ describe("orderFiltersSchema (HU-08)", () => {
       type: "SERVICE",
       branchId: undefined,
     });
+  });
+});
+
+describe("orderNoteSchema (HU-13, criterio 2)", () => {
+  it("no acepta notas vacías ni solo con espacios", () => {
+    for (const note of ["", "   ", "\n"]) {
+      const result = orderNoteSchema.safeParse({ note });
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.error.issues[0]?.message).toBe(
+          "Escribe la nota del trabajo.",
+        );
+      }
+    }
+  });
+
+  it("quita los espacios sobrantes y limita el largo", () => {
+    expect(orderNoteSchema.parse({ note: "  Listo  " })).toEqual({
+      note: "Listo",
+    });
+    expect(orderNoteSchema.safeParse({ note: "x".repeat(2001) }).success).toBe(
+      false,
+    );
   });
 });

@@ -11,6 +11,7 @@ const orderRepo = vi.hoisted(() => ({
   findOrderDetail: vi.fn(),
   findOrderForUpdate: vi.fn(),
   assignTechnician: vi.fn(),
+  addOrderNote: vi.fn(),
 }));
 const branchRepo = vi.hoisted(() => ({
   findBranchById: vi.fn(),
@@ -52,6 +53,8 @@ const {
   lookupCustomer,
   MEDIA_UNAVAILABLE,
   ORDER_CHANGED,
+  addOrderNote,
+  NOTE_ON_FINISHED_ORDER,
 } = await import("@/services/orders");
 
 const general: SessionUser = {
@@ -467,6 +470,8 @@ describe("getOrderDetail (HU-09)", () => {
     expect(result.order.permissions).toEqual({
       showAssign: true,
       canAssign: true,
+      // Las notas del trabajo las escribe el técnico asignado (HU-13).
+      canAddNote: false,
     });
   });
 
@@ -486,6 +491,7 @@ describe("getOrderDetail (HU-09)", () => {
     });
     expect(result.order.trackingPath).toBeNull();
     expect(result.order.permissions.showAssign).toBe(false);
+    expect(result.order.permissions.canAddNote).toBe(true);
   });
 
   it("el técnico no abre órdenes de otro técnico", async () => {
@@ -500,6 +506,7 @@ describe("getOrderDetail (HU-09)", () => {
     expect(result.order.permissions).toEqual({
       showAssign: true,
       canAssign: false,
+      canAddNote: false,
     });
 
     orderRepo.findOrderDetail.mockResolvedValue({
@@ -547,7 +554,7 @@ describe("assignTechnician (HU-10)", () => {
       technicianId: "t1",
       toStatus: "EN_DIAGNOSTICO",
       detail: "Técnico asignado: Luis Técnico.",
-      statusDetail: "Ingresado → En diagnóstico, al asignar el técnico.",
+      statusDetail: "Cambio automático al asignar el técnico.",
     });
   });
 
@@ -635,6 +642,127 @@ describe("assignTechnician (HU-10)", () => {
     await expect(assignTechnician(branchAdmin, "o1", "t1")).resolves.toEqual({
       ok: false,
       error: ORDER_CHANGED,
+    });
+  });
+});
+
+describe("historial en el detalle (HU-13, criterios 3 y 5)", () => {
+  it("incluye el estado anterior y el nuevo de cada cambio, para técnico y administrador", async () => {
+    const events = [
+      {
+        id: "e2",
+        type: "STATUS_CHANGED",
+        detail: "Cambio automático al asignar el técnico.",
+        fromStatus: "INGRESADO",
+        toStatus: "EN_DIAGNOSTICO",
+        createdAt: new Date("2026-12-01T16:00:00Z"),
+        actor: { name: "Recepción" },
+      },
+      {
+        id: "e1",
+        type: "NOTE_ADDED",
+        detail: "Se cambió la pasta térmica.",
+        fromStatus: null,
+        toStatus: null,
+        createdAt: new Date("2026-12-01T17:00:00Z"),
+        actor: { name: "Luis Técnico" },
+      },
+    ];
+    orderRepo.findOrderDetail.mockResolvedValue({
+      ...storedOrder,
+      technicianId: "t1",
+      events,
+    });
+    for (const user of [technician, branchAdmin]) {
+      const result = await getOrderDetail(user, "o1");
+      if (result.status !== "ok") throw new Error("se esperaba ok");
+      expect(result.order.events).toEqual([
+        {
+          id: "e2",
+          type: "STATUS_CHANGED",
+          detail: "Cambio automático al asignar el técnico.",
+          fromStatus: "INGRESADO",
+          toStatus: "EN_DIAGNOSTICO",
+          createdAt: new Date("2026-12-01T16:00:00Z"),
+          actorName: "Recepción",
+        },
+        {
+          id: "e1",
+          type: "NOTE_ADDED",
+          detail: "Se cambió la pasta térmica.",
+          fromStatus: null,
+          toStatus: null,
+          createdAt: new Date("2026-12-01T17:00:00Z"),
+          actorName: "Luis Técnico",
+        },
+      ]);
+    }
+  });
+});
+
+describe("addOrderNote (HU-13, criterios 1 y 4)", () => {
+  const assigned = {
+    id: "o1",
+    number: "TRU-000001",
+    status: "EN_DIAGNOSTICO",
+    branchId: "b1",
+    technicianId: "t1",
+    technician: { name: "Luis Técnico" },
+  };
+
+  beforeEach(() => {
+    orderRepo.findOrderForUpdate.mockResolvedValue(assigned);
+    orderRepo.addOrderNote.mockResolvedValue(undefined);
+  });
+
+  it("el técnico asignado guarda la nota en el historial", async () => {
+    await expect(
+      addOrderNote(technician, "o1", "Se cambió la pasta térmica."),
+    ).resolves.toEqual({ ok: true, data: null });
+    expect(orderRepo.addOrderNote).toHaveBeenCalledWith({
+      orderId: "o1",
+      actorId: "t1",
+      note: "Se cambió la pasta térmica.",
+    });
+  });
+
+  it("un técnico que no está asignado no puede escribir notas", async () => {
+    await expect(
+      addOrderNote({ ...technician, id: "t9" }, "o1", "Nota"),
+    ).resolves.toEqual({ ok: false, error: FORBIDDEN });
+  });
+
+  it("los administradores no escriben notas del trabajo y la demo es de solo lectura", async () => {
+    await expect(addOrderNote(branchAdmin, "o1", "Nota")).resolves.toEqual({
+      ok: false,
+      error: FORBIDDEN,
+    });
+    await expect(addOrderNote(general, "o1", "Nota")).resolves.toEqual({
+      ok: false,
+      error: FORBIDDEN,
+    });
+    await expect(addOrderNote(demo, "o1", "Nota")).resolves.toEqual({
+      ok: false,
+      error: DEMO_READ_ONLY,
+    });
+    expect(orderRepo.addOrderNote).not.toHaveBeenCalled();
+  });
+
+  it("no se agregan notas a una orden entregada o cerrada", async () => {
+    for (const status of ["ENTREGADO", "CERRADO_NOTA_CREDITO"]) {
+      orderRepo.findOrderForUpdate.mockResolvedValue({ ...assigned, status });
+      await expect(addOrderNote(technician, "o1", "Nota")).resolves.toEqual({
+        ok: false,
+        error: NOTE_ON_FINISHED_ORDER,
+      });
+    }
+    expect(orderRepo.addOrderNote).not.toHaveBeenCalled();
+  });
+
+  it("orden inexistente", async () => {
+    orderRepo.findOrderForUpdate.mockResolvedValue(null);
+    await expect(addOrderNote(technician, "x", "Nota")).resolves.toMatchObject({
+      ok: false,
     });
   });
 });

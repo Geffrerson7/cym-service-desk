@@ -13,7 +13,6 @@ import type {
 import { type ActionResult, fail, ok } from "@/lib/action-result";
 import { validateEvidencePhotos } from "@/lib/image-validation";
 import { generateTrackingToken, trackingPath } from "@/lib/order-number";
-import { orderStatusLabel } from "@/lib/order-status";
 import { PAGE_SIZE, type Paginated, paginate } from "@/lib/pagination";
 import { type DaySchedule, parseStoredSchedule } from "@/lib/schedule";
 import type { OrderCreateInput, OrderFilters } from "@/lib/schemas/order";
@@ -331,10 +330,13 @@ export type OrderDetail = {
   hiddenPhotoCount: number;
   /** Ruta pública de seguimiento; null para el técnico. */
   trackingPath: string | null;
+  /** Historial: notas, cambios de estado y demás acciones (HU-13). */
   events: {
     id: string;
     type: OrderEventType;
     detail: string | null;
+    fromStatus: OrderStatus | null;
+    toStatus: OrderStatus | null;
     createdAt: Date;
     actorName: string;
   }[];
@@ -342,6 +344,8 @@ export type OrderDetail = {
     /** Asignar o cambiar técnico (DEMO lo ve deshabilitado). */
     showAssign: boolean;
     canAssign: boolean;
+    /** Escribir notas del trabajo: el técnico asignado, mientras la orden esté activa. */
+    canAddNote: boolean;
   };
 };
 
@@ -410,12 +414,15 @@ export async function getOrderDetail(
         id: event.id,
         type: event.type,
         detail: event.detail,
+        fromStatus: event.fromStatus,
+        toStatus: event.toStatus,
         createdAt: event.createdAt,
         actorName: event.actor?.name ?? "Cliente",
       })),
       permissions: {
         showAssign: activeOrder && (canMutate || user.role === "DEMO"),
         canAssign: activeOrder && canMutate,
+        canAddNote: checkAddNote(user, order) === null,
       },
     },
   };
@@ -500,8 +507,45 @@ export async function assignTechnician(
     technicianId,
     toStatus,
     detail,
-    statusDetail: `${orderStatusLabel(order.status)} → ${orderStatusLabel(toStatus)}, al asignar el técnico.`,
+    // El historial muestra el estado anterior y el nuevo (HU-13, criterio 3).
+    statusDetail: "Cambio automático al asignar el técnico.",
   });
   if (!saved) return fail(ORDER_CHANGED);
   return ok({ technicianName: technician.name, status: toStatus });
+}
+
+// ── Notas del trabajo (HU-13) ──────────────────────────────────
+
+export const NOTE_ON_FINISHED_ORDER =
+  "No se pueden agregar notas a una orden entregada o cerrada.";
+
+/**
+ * Solo el técnico asignado escribe notas, y solo mientras la orden esté activa.
+ * null si puede; si no, el mensaje de error.
+ */
+function checkAddNote(
+  user: SessionUser,
+  order: { technicianId: string | null; status: OrderStatus },
+): string | null {
+  if (user.role === "DEMO") return DEMO_READ_ONLY;
+  if (user.role !== "TECNICO" || order.technicianId !== user.id) {
+    return FORBIDDEN;
+  }
+  if (!isActiveStatus(order.status)) return NOTE_ON_FINISHED_ORDER;
+  return null;
+}
+
+/** Guarda una nota del trabajo realizado en el historial de la orden (HU-13). */
+export async function addOrderNote(
+  user: SessionUser,
+  orderId: string,
+  note: string,
+): Promise<ActionResult<null>> {
+  const order = await orderRepository.findOrderForUpdate(orderId);
+  if (!order) return fail(ORDER_NOT_FOUND);
+  const denied = checkAddNote(user, order);
+  if (denied) return fail(denied);
+
+  await orderRepository.addOrderNote({ orderId, actorId: user.id, note });
+  return ok(null);
 }

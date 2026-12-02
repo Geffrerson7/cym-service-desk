@@ -224,6 +224,8 @@ export function findOrderDetail(id: string) {
           id: true,
           type: true,
           detail: true,
+          fromStatus: true,
+          toStatus: true,
           createdAt: true,
           actor: { select: { name: true } },
         },
@@ -296,5 +298,23 @@ export function assignTechnician(data: {
       });
     }
     return true;
+  });
+}
+
+// ── Notas del trabajo (HU-13) ───────────────────────────────────
+
+/** Agrega una nota al historial. El historial solo se inserta: nunca se edita ni se borra. */
+export async function addOrderNote(data: {
+  orderId: string;
+  actorId: string;
+  note: string;
+}) {
+  await prisma.orderEvent.create({
+    data: {
+      orderId: data.orderId,
+      type: "NOTE_ADDED",
+      actorId: data.actorId,
+      detail: data.note,
+    },
   });
 }

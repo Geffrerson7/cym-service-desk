@@ -226,6 +226,23 @@ suite("order-repository (Postgres)", async () => {
     expect(prioritized[0]?.id).toBe(older.id);
   });
 
+  it("guarda la nota en el historial y el detalle trae estados anterior y nuevo (HU-13)", async () => {
+    const order = await repo.createServiceOrder(newOrder(randomDni()));
+    await repo.addOrderNote({
+      orderId: order.id,
+      actorId: ids.technician,
+      note: "Se cambió la pasta térmica.",
+    });
+    const detail = await repo.findOrderDetail(order.id);
+    const note = detail?.events.find((event) => event.type === "NOTE_ADDED");
+    expect(note).toMatchObject({
+      detail: "Se cambió la pasta térmica.",
+      actor: { name: "Técnico Prueba" },
+    });
+    const created = detail?.events.find((event) => event.type === "CREATED");
+    expect(created).toMatchObject({ fromStatus: null, toStatus: "INGRESADO" });
+  });
+
   it("asigna el técnico solo si la orden no cambió mientras tanto (HU-10)", async () => {
     const order = await repo.createServiceOrder(newOrder(randomDni()));
     const assignment = {
@@ -235,7 +252,7 @@ suite("order-repository (Postgres)", async () => {
       technicianId: ids.technician,
       toStatus: "EN_DIAGNOSTICO" as const,
       detail: "Técnico asignado: Técnico Prueba.",
-      statusDetail: "Ingresado → En diagnóstico, al asignar el técnico.",
+      statusDetail: "Cambio automático al asignar el técnico.",
     };
     await expect(repo.assignTechnician(assignment)).resolves.toBe(true);
     // Segunda vez con los datos ya viejos: no se aplica.
