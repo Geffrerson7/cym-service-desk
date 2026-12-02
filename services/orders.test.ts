@@ -341,6 +341,7 @@ describe("listOrders (HU-08)", () => {
       { branchId: "b1" },
       { branchId: undefined, status: "INGRESADO" },
       { skip: 0, take: 10 },
+      { priorityFirst: false },
     );
   });
 
@@ -350,17 +351,48 @@ describe("listOrders (HU-08)", () => {
       {},
       { branchId: "b2" },
       expect.anything(),
+      { priorityFirst: false },
     );
     await listOrders(demo, {}, 1);
     expect(orderRepo.countOrders).toHaveBeenLastCalledWith({}, {});
   });
 
-  it("el técnico solo ve las órdenes asignadas a él", async () => {
+  it("el técnico solo ve las órdenes asignadas a él, con prioridad primero (HU-12)", async () => {
     await listOrders(technician, {}, 1);
     expect(orderRepo.countOrders).toHaveBeenCalledWith(
       { technicianId: "t1" },
       {},
     );
+    expect(orderRepo.listOrders).toHaveBeenCalledWith(
+      { technicianId: "t1" },
+      {},
+      { skip: 0, take: 10 },
+      { priorityFirst: true },
+    );
+  });
+
+  it("muestra la falla y marca como prioridad solo los reingresos activos (HU-12)", async () => {
+    const row = {
+      id: "o1",
+      number: "TRU-000001",
+      receivedAt: new Date("2026-12-01T15:00:00Z"),
+      type: "SERVICE",
+      status: "REINGRESO_GARANTIA_SERV",
+      isPriority: true,
+      reportedFault: "Vuelve a apagarse",
+      branch: { name: "Centro" },
+      customer: { name: "Rosa Quispe" },
+      equipmentType: { name: "Laptop" },
+      technician: { name: "Luis Técnico" },
+    };
+    orderRepo.countOrders.mockResolvedValue(2);
+    orderRepo.listOrders.mockResolvedValue([
+      row,
+      { ...row, id: "o2", status: "ENTREGADO" },
+    ]);
+    const result = await listOrders(technician, {}, 1);
+    expect(result?.items.map((item) => item.isPriority)).toEqual([true, false]);
+    expect(result?.items[0]?.reportedFault).toBe("Vuelve a apagarse");
   });
 });
 

@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 
+import { OrderPriorityTag } from "@/components/order-priority-tag";
 import { OrderStatusBadge } from "@/components/order-status-badge";
 import { NoAccess } from "@/components/panel/no-access";
 import { Table, TBody, Td, Th, THead } from "@/components/ui/table";
@@ -97,7 +98,11 @@ async function Technician({
                       >
                         {order.number}
                       </Link>
-                      {order.isPriority ? <PriorityTag /> : null}
+                      {order.isPriority ? (
+                        <span className="ml-2">
+                          <OrderPriorityTag />
+                        </span>
+                      ) : null}
                     </Td>
                     <Td>{order.equipment}</Td>
                     <Td>
@@ -122,7 +127,11 @@ async function Technician({
                   <span className="flex items-center justify-between gap-2">
                     <span className="font-mono font-medium text-accent-ink">
                       {order.number}
-                      {order.isPriority ? <PriorityTag /> : null}
+                      {order.isPriority ? (
+                        <span className="ml-2">
+                          <OrderPriorityTag />
+                        </span>
+                      ) : null}
                     </span>
                     <OrderStatusBadge status={order.status} />
                   </span>
@@ -137,15 +146,6 @@ async function Technician({
         </>
       )}
     </div>
-  );
-}
-
-/** Reingreso por garantía de servicio (HU-30): se atiende primero. */
-function PriorityTag() {
-  return (
-    <span className="ml-2 font-sans text-xs font-medium text-fg-muted">
-      · Prioridad
-    </span>
   );
 }
 

@@ -137,15 +137,23 @@ export function countOrders(scope: OrderScope, filters: OrderFilters) {
   return prisma.serviceOrder.count({ where: orderWhere(scope, filters) });
 }
 
-/** Una página del listado, de la más reciente a la más antigua (orden estable). */
+/**
+ * Una página del listado, de la más reciente a la más antigua (orden estable).
+ * Con `priorityFirst`, las órdenes con prioridad (reingresos) van primero.
+ */
 export function listOrders(
   scope: OrderScope,
   filters: OrderFilters,
   page: { skip: number; take: number },
+  options: { priorityFirst?: boolean } = {},
 ) {
   return prisma.serviceOrder.findMany({
     where: orderWhere(scope, filters),
-    orderBy: [{ receivedAt: "desc" }, { id: "desc" }],
+    orderBy: [
+      ...(options.priorityFirst ? [{ isPriority: "desc" as const }] : []),
+      { receivedAt: "desc" },
+      { id: "desc" },
+    ],
     skip: page.skip,
     take: page.take,
     select: {
@@ -154,6 +162,8 @@ export function listOrders(
       receivedAt: true,
       type: true,
       status: true,
+      isPriority: true,
+      reportedFault: true,
       branch: { select: { name: true } },
       customer: { select: { name: true } },
       equipmentType: { select: { name: true } },
