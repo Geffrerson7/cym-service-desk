@@ -42,6 +42,30 @@ export type Transition = {
   readonly actors: readonly Actor[];
   /** Texto del botón u opción en la interfaz. */
   readonly label: string;
+  /**
+   * Texto obligatorio para hacer el cambio (HU-14, criterio 3; HU-17,
+   * criterio 4). Queda en el historial como detalle del cambio de estado.
+   */
+  readonly detail?: TransitionDetail;
+};
+
+/** Campo de texto obligatorio de una transición: etiqueta y mensaje de error. */
+export type TransitionDetail = {
+  readonly label: string;
+  readonly error: string;
+};
+
+const DIAGNOSIS_DETAIL: TransitionDetail = {
+  label: "Diagnóstico",
+  error: "Escribe el diagnóstico.",
+};
+const WORK_DETAIL: TransitionDetail = {
+  label: "Trabajo realizado",
+  error: "Escribe el trabajo realizado.",
+};
+const CLASSIFICATION_DETAIL: TransitionDetail = {
+  label: "Motivo de la clasificación",
+  error: "Escribe el motivo de la clasificación.",
 };
 
 export const TRANSITIONS: readonly Transition[] = [
@@ -73,6 +97,7 @@ export const TRANSITIONS: readonly Transition[] = [
     to: "LISTO_PARA_ENTREGA",
     actors: ["TECNICO"],
     label: "Sin solución",
+    detail: DIAGNOSIS_DETAIL,
   },
   {
     from: "ESPERANDO_APROBACION",
@@ -94,6 +119,7 @@ export const TRANSITIONS: readonly Transition[] = [
     to: "LISTO_PARA_ENTREGA",
     actors: ["TECNICO"],
     label: "Trabajo terminado",
+    detail: WORK_DETAIL,
   },
   {
     from: "REINGRESO_GARANTIA_SERV",
@@ -101,6 +127,7 @@ export const TRANSITIONS: readonly Transition[] = [
     to: "LISTO_PARA_ENTREGA",
     actors: ["ADMIN", "TECNICO"],
     label: "Solucionado",
+    detail: WORK_DETAIL,
   },
   {
     from: "REINGRESO_GARANTIA_SERV",
@@ -138,6 +165,7 @@ export const TRANSITIONS: readonly Transition[] = [
     to: "DERIVADO_A_SERVICIO",
     actors: ["TECNICO"],
     label: "Mal uso",
+    detail: CLASSIFICATION_DETAIL,
   },
   {
     from: "EVALUACION_GARANTIA",
@@ -145,6 +173,7 @@ export const TRANSITIONS: readonly Transition[] = [
     to: "DERIVADO_A_SERVICIO",
     actors: ["TECNICO"],
     label: "Problema de software/configuración",
+    detail: CLASSIFICATION_DETAIL,
   },
   {
     from: "EVALUACION_GARANTIA",
@@ -152,6 +181,7 @@ export const TRANSITIONS: readonly Transition[] = [
     to: "ENVIADO_A_STA",
     actors: ["TECNICO"],
     label: "Defecto de fábrica",
+    detail: CLASSIFICATION_DETAIL,
   },
   {
     from: "DERIVADO_A_SERVICIO",
@@ -236,6 +266,33 @@ export function resolveTransition(
     return { ok: false, reason: "FORBIDDEN_ACTOR" };
   }
   return { ok: true, to: transition.to };
+}
+
+/** La acción si el texto es una acción del cuadro; si no, null. */
+export function parseTransitionAction(value: string): TransitionAction | null {
+  const transition = TRANSITIONS.find((t) => t.action === value);
+  return transition ? transition.action : null;
+}
+
+/** Texto obligatorio de la transición, o null si no lo exige. */
+export function transitionDetail(
+  from: OrderStatus,
+  action: TransitionAction,
+): TransitionDetail | null {
+  return (
+    TRANSITIONS.find((t) => t.from === from && t.action === action)?.detail ??
+    null
+  );
+}
+
+/**
+ * Estados a los que ese responsable puede llevar una orden (por ejemplo, las
+ * columnas del tablero que aceptan tarjetas del técnico).
+ */
+export function targetStatusesFor(actor: Actor): ReadonlySet<OrderStatus> {
+  return new Set(
+    TRANSITIONS.filter((t) => t.actors.includes(actor)).map((t) => t.to),
+  );
 }
 
 /** Opciones que la interfaz puede ofrecer a ese responsable en ese estado. */
