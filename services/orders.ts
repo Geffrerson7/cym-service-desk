@@ -1,5 +1,6 @@
 // Órdenes de servicio: registro (HU-04 a HU-07), listado (HU-08),
-// detalle (HU-09) y asignación de técnico (HU-10).
+// detalle (HU-09), asignación de técnico (HU-10), notas (HU-13) y cambio de
+// estado con el tablero del técnico (HU-14).
 // Permisos y reglas SIEMPRE aquí; la interfaz solo oculta o deshabilita.
 
 import type {
@@ -9,13 +10,18 @@ import type {
   OrderStatus,
   OrderType,
   PhysicalCondition,
+  WarrantyCause,
 } from "@/generated/prisma/enums";
 import { type ActionResult, fail, ok } from "@/lib/action-result";
 import { validateEvidencePhotos } from "@/lib/image-validation";
 import { generateTrackingToken, trackingPath } from "@/lib/order-number";
 import { PAGE_SIZE, type Paginated, paginate } from "@/lib/pagination";
 import { type DaySchedule, parseStoredSchedule } from "@/lib/schedule";
-import type { OrderCreateInput, OrderFilters } from "@/lib/schemas/order";
+import type {
+  OrderCreateInput,
+  OrderFilters,
+  OrderStatusChangeInput,
+} from "@/lib/schemas/order";
 import * as branchRepository from "@/repositories/branch-repository";
 import * as customerRepository from "@/repositories/customer-repository";
 import * as equipmentTypeRepository from "@/repositories/equipment-type-repository";
@@ -37,9 +43,14 @@ import {
   uploadImage,
 } from "@/services/media";
 import {
+  actorForRole,
   FINAL_STATUS_LIST,
+  getAvailableActions,
   isActiveStatus,
+  parseTransitionAction,
   resolveTransition,
+  targetStatusesFor,
+  type TransitionAction,
 } from "@/services/order-state-machine";
 import { findOfficialName } from "@/services/decolecta";
 
@@ -548,4 +559,203 @@ export async function addOrderNote(
 
   await orderRepository.addOrderNote({ orderId, actorId: user.id, note });
   return ok(null);
+}
+
+// ── Tablero del técnico y cambio de estado (HU-14) ─────────────
+
+export const STATUS_CHANGE_ON_FINISHED_ORDER =
+  "No se puede cambiar el estado de una orden entregada o cerrada.";
+export const INVALID_TRANSITION =
+  "Ese cambio de estado no está permitido para esta orden.";
+
+/** Causa de la falla que guarda cada clasificación de garantía (HU-17). */
+const WARRANTY_CAUSE_BY_ACTION: Partial<
+  Record<TransitionAction, WarrantyCause>
+> = {
+  CLASSIFY_MISUSE: "MISUSE",
+  CLASSIFY_SOFTWARE: "SOFTWARE",
+  CLASSIFY_FACTORY_DEFECT: "FACTORY_DEFECT",
+};
+
+export type BoardTabKey = "service" | "warranty";
+
+/**
+ * Pestañas del tablero: los estados activos de cada camino del cuadro, en su
+ * orden. Cada tarjeta va en la pestaña de su estado (una garantía vencida o
+ * derivada a servicio sigue en "Servicio técnico"); el reingreso por garantía
+ * de servicio es parte del camino de servicio técnico.
+ */
+export const BOARD_TABS: readonly {
+  key: BoardTabKey;
+  label: string;
+  statuses: readonly OrderStatus[];
+}[] = [
+  {
+    key: "service",
+    label: "Servicio técnico",
+    statuses: [
+      "REINGRESO_GARANTIA_SERV",
+      "EN_DIAGNOSTICO",
+      "EN_REPARACION",
+      "ESPERANDO_APROBACION",
+      "LISTO_PARA_ENTREGA",
+    ],
+  },
+  {
+    key: "warranty",
+    label: "Garantías (RMA)",
+    statuses: [
+      "INGRESADO_GARANTIA",
+      "EVALUACION_GARANTIA",
+      "DERIVADO_A_SERVICIO",
+      "ENVIADO_A_STA",
+      "ESPERANDO_APROB_STA",
+      "LISTO_ENTREGA_GARANTIA",
+    ],
+  },
+];
+
+/** Una opción de "Mover a…": solo las que el cuadro permite al técnico. */
+export type BoardMove = {
+  action: TransitionAction;
+  to: OrderStatus;
+  label: string;
+  /** Texto obligatorio (etiqueta y mensaje de error), o null. */
+  detail: { label: string; error: string } | null;
+};
+
+export type BoardCard = {
+  id: string;
+  number: string;
+  type: OrderType;
+  status: OrderStatus;
+  isPriority: boolean;
+  equipmentTypeName: string;
+  reportedFault: string;
+  moves: BoardMove[];
+};
+
+export type BoardColumn = { status: OrderStatus; locked: boolean };
+
+export type TechnicianBoard = {
+  tabs: { key: BoardTabKey; label: string; columns: BoardColumn[] }[];
+  cards: BoardCard[];
+};
+
+/**
+ * Tablero "Mis órdenes" del técnico (HU-14): sus órdenes activas por estado,
+ * con prioridad primero, y las acciones válidas de cada tarjeta según el
+ * cuadro. Las columnas a las que el técnico no puede llevar órdenes van con
+ * candado. null si el usuario no es técnico.
+ */
+export async function getTechnicianBoard(
+  user: SessionUser,
+): Promise<TechnicianBoard | null> {
+  if (user.role !== "TECNICO") return null;
+  const orders = await orderRepository.listBoardOrders(
+    user.id,
+    FINAL_STATUS_LIST,
+  );
+  const cards: BoardCard[] = orders.map((order) => ({
+    id: order.id,
+    number: order.number,
+    type: order.type,
+    status: order.status,
+    isPriority: order.isPriority,
+    equipmentTypeName: order.equipmentType.name,
+    reportedFault: order.reportedFault,
+    moves: getAvailableActions(order.status, "TECNICO").map((t) => ({
+      action: t.action,
+      to: t.to,
+      label: t.label,
+      detail: t.detail
+        ? { label: t.detail.label, error: t.detail.error }
+        : null,
+    })),
+  }));
+
+  const targets = targetStatusesFor("TECNICO");
+  const known = new Set(BOARD_TABS.flatMap((tab) => tab.statuses));
+  // Un estado activo fuera de las pestañas (no debería pasar) va en la primera.
+  const extra = [
+    ...new Set(
+      cards.map((card) => card.status).filter((status) => !known.has(status)),
+    ),
+  ];
+  return {
+    tabs: BOARD_TABS.map((tab, index) => ({
+      key: tab.key,
+      label: tab.label,
+      columns: [...(index === 0 ? extra : []), ...tab.statuses].map(
+        (status) => ({ status, locked: !targets.has(status) }),
+      ),
+    })),
+    cards,
+  };
+}
+
+/**
+ * Cambia el estado de la orden según el cuadro (HU-14 y parte de la HU-17).
+ * - El técnico solo en sus órdenes asignadas; el administrador según su
+ *   sucursal. DEMO nunca.
+ * - La acción debe estar en el cuadro para el estado actual y ese responsable.
+ * - Si la acción exige texto, sin texto no se permite el cambio.
+ * - Si la orden cambió desde que la persona la vio, se rechaza.
+ * El cambio y su historial se guardan en la misma transacción.
+ */
+export async function changeOrderStatus(
+  user: SessionUser,
+  orderId: string,
+  input: OrderStatusChangeInput,
+): Promise<ActionResult<{ status: OrderStatus }>> {
+  if (user.role === "DEMO") return fail(DEMO_READ_ONLY);
+
+  const order = await orderRepository.findOrderForUpdate(orderId);
+  if (!order) return fail(ORDER_NOT_FOUND);
+
+  const actor = actorForRole(user.role);
+  if (!actor) return fail(FORBIDDEN);
+  if (actor === "TECNICO") {
+    if (order.technicianId !== user.id) return fail(FORBIDDEN);
+  } else {
+    const denied = checkOrderAdminMutation(user, order.branchId);
+    if (denied) return fail(denied);
+  }
+
+  if (!isActiveStatus(order.status)) {
+    return fail(STATUS_CHANGE_ON_FINISHED_ORDER);
+  }
+  // Otra persona movió la orden mientras tanto.
+  if (order.status !== input.expectedStatus) return fail(ORDER_CHANGED);
+
+  const action = parseTransitionAction(input.action);
+  if (!action) return fail(INVALID_TRANSITION);
+  const transition = resolveTransition(order.status, action, actor);
+  if (!transition.ok) {
+    return fail(
+      transition.reason === "FORBIDDEN_ACTOR" ? FORBIDDEN : INVALID_TRANSITION,
+    );
+  }
+  const definition = getAvailableActions(order.status, actor).find(
+    (t) => t.action === action,
+  );
+  if (!definition) return fail(INVALID_TRANSITION);
+
+  // HU-14, criterio 3, y HU-17, criterio 4: el texto es obligatorio.
+  const text = input.detail?.trim() || null;
+  if (definition.detail && !text) {
+    return fail(definition.detail.error, { detail: definition.detail.error });
+  }
+
+  const saved = await orderRepository.changeOrderStatus({
+    orderId,
+    actorId: user.id,
+    expected: { status: order.status, technicianId: order.technicianId },
+    toStatus: transition.to,
+    // En el historial: la opción elegida y, si hay, el texto escrito.
+    detail: text ? `${definition.label}: ${text}` : `${definition.label}.`,
+    warrantyCause: WARRANTY_CAUSE_BY_ACTION[action],
+  });
+  if (!saved) return fail(ORDER_CHANGED);
+  return ok({ status: transition.to });
 }

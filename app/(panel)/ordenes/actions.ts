@@ -10,9 +10,13 @@ import {
   UNEXPECTED_ERROR,
 } from "@/lib/action-result";
 import { customerLookupSchema } from "@/lib/schemas/customer";
-import { orderCreateSchema } from "@/lib/schemas/order";
+import {
+  orderCreateSchema,
+  orderStatusChangeSchema,
+} from "@/lib/schemas/order";
 import { getCurrentUser } from "@/services/auth";
 import {
+  changeOrderStatus,
   type CustomerMatch,
   createOrder,
   lookupCustomer,
@@ -101,4 +105,35 @@ export async function createOrderAction(
   }
   if (result.ok) refresh();
   return result;
+}
+
+/**
+ * Cambia el estado de una orden desde el tablero del técnico (HU-14). Si la
+ * acción exige texto, lo comprueba el servicio con la máquina de estados.
+ */
+export async function changeOrderStatusAction(
+  orderId: string,
+  _previous: ActionResult<null> | null,
+  formData: FormData,
+): Promise<ActionResult<null>> {
+  const user = await getCurrentUser();
+  if (!user) return fail(SESSION_EXPIRED);
+
+  const parsed = orderStatusChangeSchema(null).safeParse({
+    action: text(formData, "action"),
+    expectedStatus: text(formData, "expectedStatus"),
+    detail: text(formData, "detail"),
+  });
+  if (!parsed.success) return failFromZod(parsed.error);
+
+  try {
+    // Sin el texto del diagnóstico en el registro.
+    const result = await changeOrderStatus(user, orderId, parsed.data);
+    if (!result.ok) return result;
+  } catch (error) {
+    logUnexpected("changeOrderStatusAction", user.id, error);
+    return fail(UNEXPECTED_ERROR);
+  }
+  refresh();
+  return { ok: true, data: null };
 }

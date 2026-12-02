@@ -73,3 +73,48 @@ export const ACTION_ICONS = {
 } as const;
 
 export type ActionIconName = keyof typeof ACTION_ICONS;
+
+/** Columna del tablero que no acepta tarjetas */
+export function LockIcon({ className }: IconProps) {
+  return (
+    <svg className={className} {...svgProps}>
+      <rect x="5" y="11" width="14" height="10" rx="2" />
+      <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+    </svg>
+  );
+}
+
+/** Mover una tarjeta del tablero */
+export function MoveIcon({ className }: IconProps) {
+  return (
+    <svg className={className} {...svgProps}>
+      <path d="M5 12h14" />
+      <path d="m13 6 6 6-6 6" />
+    </svg>
+  );
+}
+
+/** Vista de tablero */
+export function BoardIcon({ className }: IconProps) {
+  return (
+    <svg className={className} {...svgProps}>
+      <rect x="3" y="4" width="5" height="16" rx="1" />
+      <rect x="10" y="4" width="5" height="11" rx="1" />
+      <rect x="17" y="4" width="4" height="7" rx="1" />
+    </svg>
+  );
+}
+
+/** Vista de lista */
+export function ListIcon({ className }: IconProps) {
+  return (
+    <svg className={className} {...svgProps}>
+      <path d="M8 6h13" />
+      <path d="M8 12h13" />
+      <path d="M8 18h13" />
+      <path d="M3 6h.01" />
+      <path d="M3 12h.01" />
+      <path d="M3 18h.01" />
+    </svg>
+  );
+}

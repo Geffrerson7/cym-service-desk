@@ -6,6 +6,7 @@ import type {
   OrderStatus,
   OrderType,
   PhysicalCondition,
+  WarrantyCause,
 } from "@/generated/prisma/enums";
 import { formatOrderNumber } from "@/lib/order-number";
 import type { OrderFilters } from "@/lib/schemas/order";
@@ -316,5 +317,76 @@ export async function addOrderNote(data: {
       actorId: data.actorId,
       detail: data.note,
     },
+  });
+}
+
+// ── Tablero del técnico y cambio de estado (HU-14) ──────────────
+
+/** Tope de seguridad: un técnico no tiene tantas órdenes activas a la vez. */
+export const BOARD_LIMIT = 300;
+
+/**
+ * Órdenes activas de un técnico para el tablero: prioridad primero y, dentro
+ * de cada grupo, la que llegó antes (orden estable, termina en id).
+ */
+export function listBoardOrders(
+  technicianId: string,
+  finalStatuses: readonly OrderStatus[],
+) {
+  return prisma.serviceOrder.findMany({
+    where: { technicianId, status: { notIn: [...finalStatuses] } },
+    orderBy: [{ isPriority: "desc" }, { receivedAt: "asc" }, { id: "asc" }],
+    take: BOARD_LIMIT,
+    select: {
+      id: true,
+      number: true,
+      type: true,
+      status: true,
+      isPriority: true,
+      reportedFault: true,
+      equipmentType: { select: { name: true } },
+    },
+  });
+}
+
+/**
+ * Cambia el estado solo si la orden sigue como se leyó (mismo estado y mismo
+ * técnico): evita pisar un cambio hecho al mismo tiempo por otra persona.
+ * El historial se escribe en la misma transacción. false si la orden cambió.
+ */
+export function changeOrderStatus(data: {
+  orderId: string;
+  actorId: string;
+  expected: { status: OrderStatus; technicianId: string | null };
+  toStatus: OrderStatus;
+  detail: string;
+  /** Solo en la evaluación de garantía (HU-17). */
+  warrantyCause?: WarrantyCause;
+}): Promise<boolean> {
+  return prisma.$transaction(async (tx) => {
+    const { count } = await tx.serviceOrder.updateMany({
+      where: {
+        id: data.orderId,
+        status: data.expected.status,
+        technicianId: data.expected.technicianId,
+      },
+      data: {
+        status: data.toStatus,
+        ...(data.warrantyCause ? { warrantyCause: data.warrantyCause } : {}),
+      },
+    });
+    if (count === 0) return false;
+
+    await tx.orderEvent.create({
+      data: {
+        orderId: data.orderId,
+        type: "STATUS_CHANGED",
+        actorId: data.actorId,
+        fromStatus: data.expected.status,
+        toStatus: data.toStatus,
+        detail: data.detail,
+      },
+    });
+    return true;
   });
 }

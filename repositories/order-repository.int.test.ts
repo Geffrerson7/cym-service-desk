@@ -277,4 +277,77 @@ suite("order-repository (Postgres)", async () => {
       "TECHNICIAN_ASSIGNED",
     ]);
   });
+  it("cambia el estado y escribe el historial solo si la orden no cambió (HU-14)", async () => {
+    const order = await repo.createServiceOrder({
+      ...newOrder(randomDni()),
+      type: "WARRANTY",
+      status: "EVALUACION_GARANTIA",
+    });
+    await prisma.serviceOrder.update({
+      where: { id: order.id },
+      data: { technicianId: ids.technician },
+    });
+    const change = {
+      orderId: order.id,
+      actorId: ids.technician,
+      expected: {
+        status: "EVALUACION_GARANTIA" as const,
+        technicianId: ids.technician,
+      },
+      toStatus: "DERIVADO_A_SERVICIO" as const,
+      detail: "Mal uso: golpe en la bisagra.",
+      warrantyCause: "MISUSE" as const,
+    };
+    await expect(repo.changeOrderStatus(change)).resolves.toBe(true);
+    // Segunda vez con el estado ya viejo: no se aplica ni deja historial.
+    await expect(repo.changeOrderStatus(change)).resolves.toBe(false);
+
+    const saved = await prisma.serviceOrder.findUniqueOrThrow({
+      where: { id: order.id },
+      select: { status: true, warrantyCause: true },
+    });
+    expect(saved).toEqual({
+      status: "DERIVADO_A_SERVICIO",
+      warrantyCause: "MISUSE",
+    });
+    const changes = await prisma.orderEvent.findMany({
+      where: { orderId: order.id, type: "STATUS_CHANGED" },
+    });
+    expect(changes).toEqual([
+      expect.objectContaining({
+        actorId: ids.technician,
+        fromStatus: "EVALUACION_GARANTIA",
+        toStatus: "DERIVADO_A_SERVICIO",
+        detail: "Mal uso: golpe en la bisagra.",
+      }),
+    ]);
+  });
+
+  it("el tablero trae solo las órdenes activas del técnico, con prioridad primero (HU-14)", async () => {
+    const first = await repo.createServiceOrder(newOrder(randomDni()));
+    const priority = await repo.createServiceOrder(newOrder(randomDni()));
+    const delivered = await repo.createServiceOrder(newOrder(randomDni()));
+    await prisma.serviceOrder.updateMany({
+      where: { id: { in: [first.id, priority.id, delivered.id] } },
+      data: { technicianId: ids.technician, status: "EN_DIAGNOSTICO" },
+    });
+    await prisma.serviceOrder.update({
+      where: { id: priority.id },
+      data: { isPriority: true },
+    });
+    await prisma.serviceOrder.update({
+      where: { id: delivered.id },
+      data: { status: "ENTREGADO" },
+    });
+
+    const board = await repo.listBoardOrders(ids.technician, [
+      "ENTREGADO",
+      "CERRADO_NOTA_CREDITO",
+    ]);
+    const boardIds = board.map((o) => o.id);
+    expect(boardIds).not.toContain(delivered.id);
+    expect(boardIds.indexOf(priority.id)).toBeLessThan(
+      boardIds.indexOf(first.id),
+    );
+  });
 });

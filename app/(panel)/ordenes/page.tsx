@@ -3,6 +3,7 @@ import Form from "next/form";
 import Link from "next/link";
 import { Suspense } from "react";
 
+import { BoardIcon, ListIcon } from "@/components/icons/action-icons";
 import { OrderPriorityTag } from "@/components/order-priority-tag";
 import { OrderStatusBadge } from "@/components/order-status-badge";
 import { NoAccess } from "@/components/panel/no-access";
@@ -22,12 +23,14 @@ import { requireUser, type SessionUser } from "@/services/auth";
 import { listBranchOptions } from "@/services/branches";
 import {
   getOrderFormOptions,
+  getTechnicianBoard,
   listOrders,
   type OrderListItem,
 } from "@/services/orders";
 
 import { NewOrderButton } from "./new-order-button";
-import { listQueryParams } from "./list-query";
+import { listQueryParams, type OrdersView, parseViewParam } from "./list-query";
+import { TechnicianBoard } from "./technician-board";
 
 export const metadata: Metadata = { title: "Órdenes" };
 
@@ -59,11 +62,17 @@ async function Orders({
   ]);
 
   const isTechnician = user.role === "TECNICO";
+  // HU-14: "Mis órdenes" del técnico abre en el tablero; los administradores
+  // mantienen su listado.
+  const view: OrdersView = isTechnician
+    ? parseViewParam(params.vista)
+    : "lista";
   const isFiltered = Boolean(
     filters.query || filters.status || filters.type || filters.branchId,
   );
   // Cambia con cada búsqueda, filtro o página: muestra el spinner de la tabla.
   const resultsKey = JSON.stringify({ ...filters, page });
+  const clearHref = isTechnician ? "/ordenes?vista=lista" : "/ordenes";
 
   return (
     <div className="flex flex-col gap-6">
@@ -71,6 +80,7 @@ async function Orders({
         <h1 className="text-2xl font-semibold text-fg">
           {isTechnician ? "Mis órdenes" : "Órdenes"}
         </h1>
+        {isTechnician ? <ViewSwitch view={view} /> : null}
         {formOptions ? (
           <NewOrderButton
             options={formOptions}
@@ -93,88 +103,183 @@ async function Orders({
         </section>
       ) : null}
 
-      {/* <Form> de next/form: busca sin recargar la página y permite mostrar
+      {view === "tablero" ? (
+        <Suspense fallback={<BoardSkeleton />}>
+          <BoardSection user={user} />
+        </Suspense>
+      ) : (
+        <>
+          {/* <Form> de next/form: busca sin recargar la página y permite mostrar
           el spinner en el botón mientras llegan los resultados. */}
-      <Form
-        // key: al cambiar los filtros (por ejemplo, con "Limpiar") el formulario
-        // se vuelve a montar y sus campos toman los valores de la URL.
-        key={JSON.stringify(filters)}
-        action="/ordenes"
-        className={`grid gap-3 rounded-xl border border-line bg-card p-4 sm:items-end ${
-          branches
-            ? "sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_1fr_auto]"
-            : "sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_auto]"
-        }`}
-      >
-        <Input
-          id="buscar"
-          name="buscar"
-          type="search"
-          label="Buscar"
-          placeholder="N.° de orden, DNI, RUC o nombre"
-          defaultValue={filters.query ?? ""}
-          maxLength={80}
-        />
-        <Select
-          id="estado"
-          name="estado"
-          label="Estado"
-          defaultValue={filters.status ?? ""}
-        >
-          <option value="">Todos</option>
-          {ORDER_STATUS_LIST.map((status) => (
-            <option key={status} value={status}>
-              {orderStatusLabel(status)}
-            </option>
-          ))}
-        </Select>
-        <Select
-          id="tipo"
-          name="tipo"
-          label="Tipo de atención"
-          defaultValue={filters.type ?? ""}
-        >
-          <option value="">Todos</option>
-          <option value="SERVICE">{ORDER_TYPE_LABELS.SERVICE}</option>
-          <option value="WARRANTY">{ORDER_TYPE_LABELS.WARRANTY}</option>
-        </Select>
-        {branches ? (
-          <Select
-            id="sucursal"
-            name="sucursal"
-            label="Sucursal"
-            defaultValue={filters.branchId ?? ""}
+          <Form
+            // key: al cambiar los filtros (por ejemplo, con "Limpiar") el formulario
+            // se vuelve a montar y sus campos toman los valores de la URL.
+            key={JSON.stringify(filters)}
+            action="/ordenes"
+            className={`grid gap-3 rounded-xl border border-line bg-card p-4 sm:items-end ${
+              branches
+                ? "sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_1fr_auto]"
+                : "sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_auto]"
+            }`}
           >
-            <option value="">Todas</option>
-            {branches.map((branch) => (
-              <option key={branch.id} value={branch.id}>
-                {branch.name}
-                {branch.isActive ? "" : " (desactivada)"}
-              </option>
-            ))}
-          </Select>
-        ) : null}
-        <div className="flex gap-2">
-          <FormSubmitButton pendingLabel="Buscando…">Buscar</FormSubmitButton>
-          {isFiltered ? (
-            <Link href="/ordenes" className={buttonClassName("ghost")}>
-              Limpiar
-            </Link>
-          ) : null}
-        </div>
-      </Form>
+            {isTechnician ? (
+              <input type="hidden" name="vista" value="lista" />
+            ) : null}
+            <Input
+              id="buscar"
+              name="buscar"
+              type="search"
+              label="Buscar"
+              placeholder="N.° de orden, DNI, RUC o nombre"
+              defaultValue={filters.query ?? ""}
+              maxLength={80}
+            />
+            <Select
+              id="estado"
+              name="estado"
+              label="Estado"
+              defaultValue={filters.status ?? ""}
+            >
+              <option value="">Todos</option>
+              {ORDER_STATUS_LIST.map((status) => (
+                <option key={status} value={status}>
+                  {orderStatusLabel(status)}
+                </option>
+              ))}
+            </Select>
+            <Select
+              id="tipo"
+              name="tipo"
+              label="Tipo de atención"
+              defaultValue={filters.type ?? ""}
+            >
+              <option value="">Todos</option>
+              <option value="SERVICE">{ORDER_TYPE_LABELS.SERVICE}</option>
+              <option value="WARRANTY">{ORDER_TYPE_LABELS.WARRANTY}</option>
+            </Select>
+            {branches ? (
+              <Select
+                id="sucursal"
+                name="sucursal"
+                label="Sucursal"
+                defaultValue={filters.branchId ?? ""}
+              >
+                <option value="">Todas</option>
+                {branches.map((branch) => (
+                  <option key={branch.id} value={branch.id}>
+                    {branch.name}
+                    {branch.isActive ? "" : " (desactivada)"}
+                  </option>
+                ))}
+              </Select>
+            ) : null}
+            <div className="flex gap-2">
+              <FormSubmitButton pendingLabel="Buscando…">
+                Buscar
+              </FormSubmitButton>
+              {isFiltered ? (
+                <Link href={clearHref} className={buttonClassName("ghost")}>
+                  Limpiar
+                </Link>
+              ) : null}
+            </div>
+          </Form>
 
-      <Suspense
-        key={resultsKey}
-        fallback={<TableLoading label="Cargando órdenes…" />}
-      >
-        <OrdersTable
-          user={user}
-          filters={filters}
-          page={page}
-          isFiltered={isFiltered}
+          <Suspense
+            key={resultsKey}
+            fallback={<TableLoading label="Cargando órdenes…" />}
+          >
+            <OrdersTable
+              user={user}
+              filters={filters}
+              page={page}
+              view={view}
+              isFiltered={isFiltered}
+            />
+          </Suspense>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Selector "Tablero / Lista" de "Mis órdenes" del técnico (HU-14). */
+function ViewSwitch({ view }: { view: OrdersView }) {
+  const options = [
+    { value: "tablero", label: "Tablero", href: "/ordenes", Icon: BoardIcon },
+    {
+      value: "lista",
+      label: "Lista",
+      href: "/ordenes?vista=lista",
+      Icon: ListIcon,
+    },
+  ] as const;
+  return (
+    <nav aria-label="Vista de mis órdenes">
+      <ul className="flex rounded-lg border border-line bg-card p-1">
+        {options.map(({ value, label, href, Icon }) => {
+          const current = view === value;
+          return (
+            <li key={value}>
+              <Link
+                href={href}
+                aria-current={current ? "page" : undefined}
+                className={`inline-flex min-h-11 items-center gap-2 rounded-md px-3 text-sm font-medium focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card focus-visible:outline-none ${
+                  current
+                    ? "bg-accent text-accent-fg"
+                    : "text-fg-muted hover:bg-muted hover:text-fg"
+                }`}
+              >
+                <Icon className="size-4" />
+                {label}
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </nav>
+  );
+}
+
+/** Tablero del técnico: todas sus órdenes activas por estado (HU-14). */
+async function BoardSection({ user }: { user: SessionUser }) {
+  const board = await getTechnicianBoard(user);
+  if (!board) return <NoAccess />;
+  if (board.cards.length === 0) {
+    return (
+      <section className="rounded-2xl border border-line bg-card p-6 text-center">
+        <p className="font-medium text-fg">
+          No tienes órdenes activas asignadas.
+        </p>
+        <p className="text-sm text-fg-muted">
+          Las entregadas y cerradas están en la{" "}
+          <Link
+            href="/ordenes?vista=lista"
+            className="rounded text-accent-ink underline underline-offset-4 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          >
+            lista
+          </Link>
+          .
+        </p>
+      </section>
+    );
+  }
+  return <TechnicianBoard board={board} />;
+}
+
+function BoardSkeleton() {
+  return (
+    <div
+      className="flex gap-4 overflow-hidden"
+      role="status"
+      aria-label="Cargando el tablero…"
+    >
+      {[0, 1, 2, 3].map((column) => (
+        <div
+          key={column}
+          className="h-96 w-72 shrink-0 animate-pulse rounded-xl bg-muted"
         />
-      </Suspense>
+      ))}
     </div>
   );
 }
@@ -183,11 +288,13 @@ async function OrdersTable({
   user,
   filters,
   page,
+  view,
   isFiltered,
 }: {
   user: SessionUser;
   filters: OrderFilters;
   page: number;
+  view: OrdersView;
   isFiltered: boolean;
 }) {
   const result = await listOrders(user, filters, page);
@@ -195,7 +302,7 @@ async function OrdersTable({
 
   const orders = result.items;
   const isTechnician = user.role === "TECNICO";
-  const listParams = listQueryParams(filters, result.pagination.page);
+  const listParams = listQueryParams(filters, result.pagination.page, view);
   // Al volver del detalle se conservan la búsqueda, los filtros y la página.
   const back = new URLSearchParams(
     Object.entries(listParams).filter(
@@ -225,7 +332,7 @@ async function OrdersTable({
     <Pagination
       pagination={result.pagination}
       basePath="/ordenes"
-      params={listQueryParams(filters, 1)}
+      params={listQueryParams(filters, 1, view)}
       itemsLabel="órdenes"
     />
   );

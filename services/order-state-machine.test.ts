@@ -5,7 +5,10 @@ import {
   actorForRole,
   getAvailableActions,
   isActiveStatus,
+  parseTransitionAction,
   resolveTransition,
+  targetStatusesFor,
+  transitionDetail,
   TRANSITIONS,
 } from "@/services/order-state-machine";
 
@@ -209,5 +212,70 @@ describe("isActiveStatus", () => {
     expect(isActiveStatus("LISTO_PARA_ENTREGA")).toBe(true);
     expect(isActiveStatus("ENTREGADO")).toBe(false);
     expect(isActiveStatus("CERRADO_NOTA_CREDITO")).toBe(false);
+  });
+});
+
+describe("texto obligatorio (HU-14, criterio 3; HU-17, criterio 4)", () => {
+  it.each([
+    ["EN_DIAGNOSTICO", "NO_SOLUTION", "Escribe el diagnóstico."],
+    ["EN_REPARACION", "FINISH_WORK", "Escribe el trabajo realizado."],
+    [
+      "REINGRESO_GARANTIA_SERV",
+      "SOLVED_NO_COST",
+      "Escribe el trabajo realizado.",
+    ],
+    [
+      "EVALUACION_GARANTIA",
+      "CLASSIFY_MISUSE",
+      "Escribe el motivo de la clasificación.",
+    ],
+    [
+      "EVALUACION_GARANTIA",
+      "CLASSIFY_SOFTWARE",
+      "Escribe el motivo de la clasificación.",
+    ],
+    [
+      "EVALUACION_GARANTIA",
+      "CLASSIFY_FACTORY_DEFECT",
+      "Escribe el motivo de la clasificación.",
+    ],
+  ] as const)("%s → %s exige texto", (from, action, error) => {
+    expect(transitionDetail(from, action)?.error).toBe(error);
+  });
+
+  it.each([
+    ["EN_DIAGNOSTICO", "DIRECT_SERVICE"],
+    ["EN_DIAGNOSTICO", "REQUIRE_QUOTE"],
+    ["REINGRESO_GARANTIA_SERV", "REQUIRE_PARTS"],
+    ["DERIVADO_A_SERVICIO", "CONTINUE_TO_DIAGNOSIS"],
+  ] as const)("%s → %s no exige texto", (from, action) => {
+    expect(transitionDetail(from, action)).toBeNull();
+  });
+
+  it("no hay texto para una transición que no está en el cuadro", () => {
+    expect(transitionDetail("EN_REPARACION", "NO_SOLUTION")).toBeNull();
+  });
+});
+
+describe("parseTransitionAction", () => {
+  it("acepta las acciones del cuadro y rechaza cualquier otro texto", () => {
+    expect(parseTransitionAction("FINISH_WORK")).toBe("FINISH_WORK");
+    expect(parseTransitionAction("DELETE_ORDER")).toBeNull();
+    expect(parseTransitionAction("")).toBeNull();
+  });
+});
+
+describe("targetStatusesFor (columnas del tablero del técnico)", () => {
+  it("el técnico solo lleva órdenes a los estados donde actúa según el cuadro", () => {
+    expect([...targetStatusesFor("TECNICO")].sort()).toEqual(
+      [
+        "DERIVADO_A_SERVICIO",
+        "EN_DIAGNOSTICO",
+        "EN_REPARACION",
+        "ENVIADO_A_STA",
+        "ESPERANDO_APROBACION",
+        "LISTO_PARA_ENTREGA",
+      ].sort(),
+    );
   });
 });
