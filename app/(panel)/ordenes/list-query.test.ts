@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { backToListHref, listQueryParams } from "./list-query";
+import { backToListHref, listQueryParams, parseViewParam } from "./list-query";
 
 describe("volver al listado sin perder filtros (HU-09, criterio 3)", () => {
   it("conserva búsqueda, filtros y página", () => {
@@ -29,5 +29,27 @@ describe("volver al listado sin perder filtros (HU-09, criterio 3)", () => {
     expect(backToListHref("buscar=x&next=https://malicioso.example")).toBe(
       "/ordenes?buscar=x",
     );
+  });
+});
+
+describe("vista de Mis órdenes del técnico (HU-14)", () => {
+  it("abre en tablero por defecto; solo ?vista=lista muestra la lista", () => {
+    expect(parseViewParam(undefined)).toBe("tablero");
+    expect(parseViewParam("tablero")).toBe("tablero");
+    expect(parseViewParam("otra")).toBe("tablero");
+    expect(parseViewParam(["lista", "x"])).toBe("tablero");
+    expect(parseViewParam("lista")).toBe("lista");
+  });
+
+  it("la lista conserva la vista al paginar y al volver del detalle", () => {
+    expect(listQueryParams({}, 2, "lista")).toMatchObject({
+      vista: "lista",
+      pagina: "2",
+    });
+    expect(listQueryParams({}, 1, "tablero").vista).toBeUndefined();
+    expect(backToListHref("vista=lista&pagina=2")).toBe(
+      "/ordenes?vista=lista&pagina=2",
+    );
+    expect(backToListHref("vista=otra")).toBe("/ordenes");
   });
 });
