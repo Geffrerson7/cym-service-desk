@@ -16,6 +16,8 @@ const orderRepo = vi.hoisted(() => ({
   listBoardOrders: vi.fn(),
   changeOrderStatus: vi.fn(),
   deliverOrder: vi.fn(),
+  findOrderForEdit: vi.fn(),
+  updateOrderDetails: vi.fn(),
 }));
 const branchRepo = vi.hoisted(() => ({
   findBranchById: vi.fn(),
@@ -65,6 +67,10 @@ const {
   STATUS_CHANGE_ON_FINISHED_ORDER,
   deliverOrder,
   NOT_READY_FOR_DELIVERY,
+  editOrderDetails,
+  getOrderEditOptions,
+  EDIT_ON_FINISHED_ORDER,
+  NOTHING_TO_UPDATE,
 } = await import("@/services/orders");
 
 const general: SessionUser = {
@@ -486,6 +492,8 @@ describe("getOrderDetail (HU-09)", () => {
       // Aún no está lista para entrega (HU-15).
       showDeliver: false,
       canDeliver: false,
+      showEdit: true,
+      canEdit: true,
     });
   });
 
@@ -523,6 +531,8 @@ describe("getOrderDetail (HU-09)", () => {
       canAddNote: false,
       showDeliver: false,
       canDeliver: false,
+      showEdit: true,
+      canEdit: false,
     });
 
     orderRepo.findOrderDetail.mockResolvedValue({
@@ -1221,5 +1231,157 @@ describe("deliverOrder (HU-15)", () => {
     const tech = await getOrderDetail(technician, "o1");
     if (tech.status !== "ok") throw new Error("se esperaba ok");
     expect(tech.order.permissions.showDeliver).toBe(false);
+  });
+});
+
+describe("editOrderDetails (corrección de datos de la orden)", () => {
+  const stored = {
+    id: "o1",
+    status: "EN_DIAGNOSTICO",
+    branchId: "b1",
+    technicianId: "t1",
+    equipmentTypeId: "desktop",
+    brand: null,
+    model: "OptiPlex",
+    serialNumber: "ABC123",
+    reportedFault: "No prende la PC.",
+    equipmentType: { name: "Computadora de escritorio" },
+  };
+  const input = {
+    equipmentTypeId: "desktop",
+    brand: "Dell",
+    model: "OptiPlex",
+    serialNumber: "ABC124",
+    reportedFault: "No prende la PC.",
+    reason: "Se registró mal la serie.",
+  };
+
+  beforeEach(() => {
+    orderRepo.findOrderForEdit.mockResolvedValue(stored);
+    orderRepo.updateOrderDetails.mockResolvedValue(true);
+  });
+
+  it("guarda solo lo cambiado, con motivo y valores anterior y nuevo", async () => {
+    await expect(editOrderDetails(branchAdmin, "o1", input)).resolves.toEqual({
+      ok: true,
+      data: null,
+    });
+    expect(orderRepo.updateOrderDetails).toHaveBeenCalledWith({
+      orderId: "o1",
+      actorId: "recepcion",
+      finalStatuses: ["ENTREGADO", "CERRADO_NOTA_CREDITO"],
+      expected: {
+        equipmentTypeId: "desktop",
+        brand: null,
+        model: "OptiPlex",
+        serialNumber: "ABC123",
+        reportedFault: "No prende la PC.",
+      },
+      changes: {
+        equipmentTypeId: "desktop",
+        brand: "Dell",
+        model: "OptiPlex",
+        serialNumber: "ABC124",
+        reportedFault: "No prende la PC.",
+      },
+      detail: [
+        "Motivo: Se registró mal la serie.",
+        "Marca: (vacío) → «Dell»",
+        "N.° de serie: «ABC123» → «ABC124»",
+      ].join("\n"),
+    });
+  });
+
+  it("al cambiar el tipo de equipo, debe estar activo y el historial muestra los nombres", async () => {
+    equipmentRepo.findEquipmentType.mockResolvedValue({
+      id: "laptop",
+      name: "Laptop",
+      isActive: true,
+    });
+    await editOrderDetails(general, "o1", {
+      ...input,
+      brand: null,
+      serialNumber: "ABC123",
+      equipmentTypeId: "laptop",
+    });
+    expect(orderRepo.updateOrderDetails).toHaveBeenCalledWith(
+      expect.objectContaining({
+        detail:
+          "Motivo: Se registró mal la serie.\nTipo de equipo: «Computadora de escritorio» → «Laptop»",
+      }),
+    );
+
+    equipmentRepo.findEquipmentType.mockResolvedValue({
+      id: "old",
+      name: "Viejo",
+      isActive: false,
+    });
+    await expect(
+      editOrderDetails(general, "o1", { ...input, equipmentTypeId: "old" }),
+    ).resolves.toMatchObject({
+      ok: false,
+      fieldErrors: { equipmentTypeId: expect.any(String) },
+    });
+  });
+
+  it("sin cambios no guarda nada", async () => {
+    await expect(
+      editOrderDetails(branchAdmin, "o1", {
+        ...input,
+        brand: null,
+        serialNumber: "ABC123",
+      }),
+    ).resolves.toEqual({ ok: false, error: NOTHING_TO_UPDATE });
+    expect(orderRepo.updateOrderDetails).not.toHaveBeenCalled();
+  });
+
+  it("solo el administrador de la sucursal o el general; nunca técnico ni DEMO", async () => {
+    for (const [user, error] of [
+      [{ ...branchAdmin, branchId: "b2" }, FORBIDDEN],
+      [technician, FORBIDDEN],
+      [demo, DEMO_READ_ONLY],
+    ] as const) {
+      await expect(editOrderDetails(user, "o1", input)).resolves.toEqual({
+        ok: false,
+        error,
+      });
+    }
+    expect(orderRepo.updateOrderDetails).not.toHaveBeenCalled();
+  });
+
+  it("solo en órdenes activas", async () => {
+    for (const status of ["ENTREGADO", "CERRADO_NOTA_CREDITO"]) {
+      orderRepo.findOrderForEdit.mockResolvedValue({ ...stored, status });
+      await expect(editOrderDetails(general, "o1", input)).resolves.toEqual({
+        ok: false,
+        error: EDIT_ON_FINISHED_ORDER,
+      });
+    }
+  });
+
+  it("rechaza si la orden cambió mientras se corregía", async () => {
+    orderRepo.updateOrderDetails.mockResolvedValue(false);
+    await expect(editOrderDetails(general, "o1", input)).resolves.toEqual({
+      ok: false,
+      error: ORDER_CHANGED,
+    });
+  });
+
+  it("orden inexistente", async () => {
+    orderRepo.findOrderForEdit.mockResolvedValue(null);
+    await expect(editOrderDetails(general, "x", input)).resolves.toMatchObject({
+      ok: false,
+    });
+  });
+
+  it("las opciones incluyen el tipo actual aunque esté desactivado; el técnico no las ve", async () => {
+    equipmentRepo.listActiveEquipmentTypes.mockResolvedValue([
+      { id: "laptop", name: "Laptop" },
+    ]);
+    await expect(getOrderEditOptions(branchAdmin, "o1")).resolves.toEqual([
+      { id: "desktop", name: "Computadora de escritorio" },
+      { id: "laptop", name: "Laptop" },
+    ]);
+    await expect(getOrderEditOptions(technician, "o1")).resolves.toBeNull();
   });
 });

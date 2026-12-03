@@ -388,4 +388,48 @@ suite("order-repository (Postgres)", async () => {
       }),
     ]);
   });
+  it("corrige los datos solo si siguen como se leyeron y la orden está activa", async () => {
+    const order = await repo.createServiceOrder(newOrder(randomDni()));
+    const expected = {
+      equipmentTypeId: ids.equipmentType,
+      brand: null,
+      model: null,
+      serialNumber: null,
+      reportedFault: "Prueba de integración",
+    };
+    const update = {
+      orderId: order.id,
+      actorId: ids.admin,
+      finalStatuses: ["ENTREGADO", "CERRADO_NOTA_CREDITO"] as const,
+      expected,
+      changes: { ...expected, brand: "HP" },
+      detail: "Motivo: prueba\nMarca: (vacío) → «HP»",
+    };
+    await expect(repo.updateOrderDetails(update)).resolves.toBe(true);
+    // Con los valores ya viejos: no se aplica ni deja historial.
+    await expect(repo.updateOrderDetails(update)).resolves.toBe(false);
+
+    const saved = await prisma.serviceOrder.findUniqueOrThrow({
+      where: { id: order.id },
+      select: { brand: true },
+    });
+    expect(saved.brand).toBe("HP");
+    const events = await prisma.orderEvent.findMany({
+      where: { orderId: order.id, type: "DETAILS_UPDATED" },
+    });
+    expect(events).toHaveLength(1);
+
+    // Una orden entregada no se corrige.
+    await prisma.serviceOrder.update({
+      where: { id: order.id },
+      data: { status: "ENTREGADO" },
+    });
+    await expect(
+      repo.updateOrderDetails({
+        ...update,
+        expected: { ...expected, brand: "HP" },
+        changes: { ...expected, brand: "Lenovo" },
+      }),
+    ).resolves.toBe(false);
+  });
 });

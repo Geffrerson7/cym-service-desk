@@ -12,6 +12,7 @@ import {
 import {
   assignTechnicianSchema,
   orderDeliverySchema,
+  orderEditSchema,
   orderNoteSchema,
 } from "@/lib/schemas/order";
 import { getCurrentUser } from "@/services/auth";
@@ -19,6 +20,7 @@ import {
   addOrderNote,
   assignTechnician,
   deliverOrder,
+  editOrderDetails,
 } from "@/services/orders";
 
 /** Asigna o cambia el técnico de la orden (HU-10). */
@@ -105,6 +107,44 @@ export async function deliverOrderAction(
   } catch (error) {
     console.error(
       `[deliverOrderAction] error inesperado (usuario ${user.id}):`,
+      error instanceof Error ? error.name : "desconocido",
+    );
+    return fail(UNEXPECTED_ERROR);
+  }
+  refresh();
+  return { ok: true, data: null };
+}
+
+function text(formData: FormData, key: string): string {
+  const value = formData.get(key);
+  return typeof value === "string" ? value : "";
+}
+
+/** Corrige los datos del equipo y la falla reportada de la orden. */
+export async function editOrderAction(
+  orderId: string,
+  _previous: ActionResult<null> | null,
+  formData: FormData,
+): Promise<ActionResult<null>> {
+  const user = await getCurrentUser();
+  if (!user) return fail(SESSION_EXPIRED);
+
+  const parsed = orderEditSchema.safeParse({
+    equipmentTypeId: text(formData, "equipmentTypeId"),
+    brand: text(formData, "brand"),
+    model: text(formData, "model"),
+    serialNumber: text(formData, "serialNumber"),
+    reportedFault: text(formData, "reportedFault"),
+    reason: text(formData, "reason"),
+  });
+  if (!parsed.success) return failFromZod(parsed.error);
+
+  try {
+    const result = await editOrderDetails(user, orderId, parsed.data);
+    if (!result.ok) return result;
+  } catch (error) {
+    console.error(
+      `[editOrderAction] error inesperado (usuario ${user.id}):`,
       error instanceof Error ? error.name : "desconocido",
     );
     return fail(UNEXPECTED_ERROR);

@@ -19,6 +19,7 @@ import { PAGE_SIZE, type Paginated, paginate } from "@/lib/pagination";
 import { type DaySchedule, parseStoredSchedule } from "@/lib/schedule";
 import type {
   OrderCreateInput,
+  OrderEditInput,
   OrderFilters,
   OrderStatusChangeInput,
 } from "@/lib/schemas/order";
@@ -333,6 +334,8 @@ export type OrderDetail = {
   accessoriesOther: string | null;
   physicalConditions: PhysicalCondition[];
   physicalNotes: string | null;
+  /** Para precargar el formulario de corrección. */
+  equipmentTypeId: string;
   /** Fecha de entrega al cliente (HU-15, criterio 2); null si no se entregó. */
   deliveredAt: Date | null;
   technician: { id: string; name: string } | null;
@@ -362,6 +365,9 @@ export type OrderDetail = {
     /** Registrar la entrega (HU-15, criterio 1); DEMO lo ve deshabilitado. */
     showDeliver: boolean;
     canDeliver: boolean;
+    /** Corregir equipo y falla: administradores, orden activa; DEMO deshabilitado. */
+    showEdit: boolean;
+    canEdit: boolean;
   };
 };
 
@@ -415,6 +421,7 @@ export async function getOrderDetail(
       accessoriesOther: order.accessoriesOther,
       physicalConditions: order.physicalConditions,
       physicalNotes: order.physicalNotes,
+      equipmentTypeId: order.equipmentTypeId,
       deliveredAt: order.deliveredAt,
       technician: order.technician,
       createdByName: order.createdBy.name,
@@ -444,6 +451,8 @@ export async function getOrderDetail(
           isReadyForDelivery(order.status) &&
           (canMutate || user.role === "DEMO"),
         canDeliver: isReadyForDelivery(order.status) && canMutate,
+        showEdit: activeOrder && (canMutate || user.role === "DEMO"),
+        canEdit: activeOrder && canMutate,
       },
     },
   };
@@ -812,4 +821,110 @@ export async function deliverOrder(
   });
   if (!saved) return fail(ORDER_CHANGED);
   return ok({ deliveredAt });
+}
+
+// ── Corrección de datos de la orden ────────────────────────────
+
+export const EDIT_ON_FINISHED_ORDER =
+  "No se pueden corregir los datos de una orden entregada o cerrada.";
+export const NOTHING_TO_UPDATE = "No cambiaste ningún dato.";
+
+/**
+ * Tipos de equipo para corregir la orden: los activos y, si el actual está
+ * desactivado, también ese (para no obligar a cambiarlo). null si no puede.
+ */
+export async function getOrderEditOptions(
+  user: SessionUser,
+  orderId: string,
+): Promise<{ id: string; name: string }[] | null> {
+  const order = await orderRepository.findOrderForEdit(orderId);
+  if (!order || !canViewOrder(user, order) || user.role === "TECNICO") {
+    return null;
+  }
+  const types = await equipmentTypeRepository.listActiveEquipmentTypes();
+  return types.some((type) => type.id === order.equipmentTypeId)
+    ? types
+    : [{ id: order.equipmentTypeId, name: order.equipmentType.name }, ...types];
+}
+
+const EDIT_FIELD_LABELS = {
+  equipmentTypeId: "Tipo de equipo",
+  brand: "Marca",
+  model: "Modelo",
+  serialNumber: "N.° de serie",
+  reportedFault: "Falla reportada",
+} as const;
+
+function shown(value: string | null): string {
+  return value ? `«${value}»` : "(vacío)";
+}
+
+/**
+ * Corrige el tipo de equipo, la marca, el modelo, el N.° de serie y la falla
+ * reportada de una orden activa: el administrador de su sucursal o el
+ * ADMIN_GENERAL; DEMO nunca. El historial guarda el motivo y cada campo
+ * cambiado con su valor anterior y el nuevo.
+ */
+export async function editOrderDetails(
+  user: SessionUser,
+  orderId: string,
+  input: OrderEditInput,
+): Promise<ActionResult<null>> {
+  const order = await orderRepository.findOrderForEdit(orderId);
+  if (!order) return fail(ORDER_NOT_FOUND);
+
+  const denied = checkOrderAdminMutation(user, order.branchId);
+  if (denied) return fail(denied);
+  if (!isActiveStatus(order.status)) return fail(EDIT_ON_FINISHED_ORDER);
+
+  // Un tipo de equipo nuevo debe estar activo; el actual se puede conservar.
+  let newTypeName = order.equipmentType.name;
+  if (input.equipmentTypeId !== order.equipmentTypeId) {
+    const type = await equipmentTypeRepository.findEquipmentType(
+      input.equipmentTypeId,
+    );
+    if (!type?.isActive) {
+      return fail(EQUIPMENT_TYPE_INVALID, {
+        equipmentTypeId: EQUIPMENT_TYPE_INVALID,
+      });
+    }
+    newTypeName = type.name;
+  }
+
+  const expected = {
+    equipmentTypeId: order.equipmentTypeId,
+    brand: order.brand,
+    model: order.model,
+    serialNumber: order.serialNumber,
+    reportedFault: order.reportedFault,
+  };
+  const changes = {
+    equipmentTypeId: input.equipmentTypeId,
+    brand: input.brand,
+    model: input.model,
+    serialNumber: input.serialNumber,
+    reportedFault: input.reportedFault,
+  };
+  const lines = (Object.keys(EDIT_FIELD_LABELS) as (keyof typeof changes)[])
+    .filter((field) => expected[field] !== changes[field])
+    .map((field) => {
+      const before =
+        field === "equipmentTypeId"
+          ? order.equipmentType.name
+          : expected[field];
+      const after = field === "equipmentTypeId" ? newTypeName : changes[field];
+      return `${EDIT_FIELD_LABELS[field]}: ${shown(before)} → ${shown(after)}`;
+    });
+  if (lines.length === 0) return fail(NOTHING_TO_UPDATE);
+
+  const saved = await orderRepository.updateOrderDetails({
+    orderId,
+    actorId: user.id,
+    finalStatuses: FINAL_STATUS_LIST,
+    expected,
+    changes,
+    detail: [`Motivo: ${input.reason}`, ...lines].join("\n"),
+  });
+  if (!saved) return fail(ORDER_CHANGED);
+  return ok(null);
 }

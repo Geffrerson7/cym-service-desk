@@ -12,6 +12,6 @@ export function listActiveEquipmentTypes() {
 export function findEquipmentType(id: string) {
   return prisma.equipmentType.findUnique({
     where: { id },
-    select: { id: true, isActive: true },
+    select: { id: true, name: true, isActive: true },
   });
 }
