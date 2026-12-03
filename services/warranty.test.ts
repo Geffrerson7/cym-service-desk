@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  decideWarrantyIntake,
   evaluateProductWarranty,
   evaluateServiceWarranty,
 } from "@/services/warranty";
@@ -143,5 +144,40 @@ describe("garantía de servicio (HU-30)", () => {
         warrantyDays: 60,
       }),
     ).toThrow();
+  });
+});
+
+describe("decideWarrantyIntake (HU-16)", () => {
+  const base = {
+    purchaseDate: "2026-01-31",
+    warrantyMonths: 1,
+    brandException: false,
+  };
+
+  it("vigente → WARRANTY_VALID; vencida → WARRANTY_EXPIRED; con excepción → WARRANTY_VALID", () => {
+    // 31/01 + 1 mes = 28/02 (mes más corto).
+    expect(decideWarrantyIntake({ ...base, intakeDate: "2026-02-28" })).toEqual(
+      {
+        isValid: true,
+        expiresOn: "2026-02-28",
+        action: "WARRANTY_VALID",
+        detail: "Garantía vigente hasta el 28/02/2026.",
+      },
+    );
+    expect(
+      decideWarrantyIntake({ ...base, intakeDate: "2026-03-01" }).action,
+    ).toBe("WARRANTY_EXPIRED");
+    expect(
+      decideWarrantyIntake({
+        ...base,
+        intakeDate: "2026-03-01",
+        brandException: true,
+      }),
+    ).toMatchObject({
+      isValid: false,
+      action: "WARRANTY_VALID",
+      detail:
+        "Garantía vencida el 28/02/2026, con excepción aprobada por la marca.",
+    });
   });
 });

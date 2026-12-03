@@ -19,6 +19,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { useFormValidation } from "@/components/ui/use-form-validation";
 import type { ActionResult } from "@/lib/action-result";
+import { todayInLima } from "@/lib/dates";
 import {
   CUSTOMER_NAME_LABELS,
   DOCUMENT_LENGTH,
@@ -58,11 +59,20 @@ const EMPTY = {
   accessoriesOther: "",
   physicalConditions: [] as string[],
   physicalNotes: "",
+  // Datos de compra (solo garantía, HU-16)
+  purchaseReceipt: "",
+  purchaseDate: "",
+  warrantyMonths: "",
+  warrantyException: false,
 };
 type Values = typeof EMPTY;
 type TextField = Exclude<
   keyof Values,
-  "accessories" | "physicalConditions" | "type" | "documentType"
+  | "accessories"
+  | "physicalConditions"
+  | "type"
+  | "documentType"
+  | "warrantyException"
 >;
 /** found = cliente registrado; official = nombre o razón social de RENIEC/SUNAT. */
 type CustomerStatus = "idle" | "searching" | "found" | "official" | "new";
@@ -237,6 +247,48 @@ export function OrderForm({
           </p>
         )}
       </Section>
+
+      {values.type === "WARRANTY" ? (
+        <Section title="Datos de compra (garantía)">
+          <p className="text-sm text-fg-muted">
+            Al guardar se calcula la vigencia desde la fecha de compra. Si está
+            vigente, pasa a Evaluación de garantía; si venció, pasa a servicio
+            técnico (En diagnóstico), salvo excepción aprobada por la marca.
+          </p>
+          <div className="grid gap-4 md:grid-cols-3">
+            <Input
+              {...bind("purchaseReceipt")}
+              label="N.° de comprobante (boleta o factura)"
+              autoComplete="off"
+              required
+              maxLength={30}
+            />
+            <Input
+              {...bind("purchaseDate")}
+              label="Fecha de compra"
+              type="date"
+              max={todayInLima()}
+              required
+            />
+            <Input
+              {...bind("warrantyMonths")}
+              label="Plazo de garantía (meses)"
+              inputMode="numeric"
+              autoComplete="off"
+              required
+              maxLength={3}
+            />
+          </div>
+          <Checkbox
+            name="warrantyException"
+            checked={values.warrantyException}
+            onChange={(event) => set("warrantyException", event.target.checked)}
+            disabled={isPending}
+          >
+            Excepción aprobada por la marca (si la garantía venció)
+          </Checkbox>
+        </Section>
+      ) : null}
 
       <Section title="Cliente">
         <fieldset>

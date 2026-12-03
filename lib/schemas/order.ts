@@ -8,6 +8,7 @@ import {
 } from "@/generated/prisma/enums";
 import { customerFields, refineCustomer } from "@/lib/schemas/customer";
 import { requiredText } from "@/lib/schemas/common";
+import { isPlainDate, todayInLima } from "@/lib/dates";
 
 /** Texto opcional: vacío se guarda como null. */
 function optionalText(max: number) {
@@ -22,6 +23,48 @@ const ACCESSORY_ORDER = Object.values(Accessory);
 const CONDITION_ORDER = Object.values(PhysicalCondition);
 
 /** Casillas marcadas: sin repetidos y en el orden de la ficha. */
+/**
+ * Datos de compra de una orden de garantía (HU-16, criterio 1): comprobante,
+ * fecha de compra (no futura) y plazo en meses. La excepción de la marca es
+ * opcional (criterio 4).
+ */
+export const warrantyPurchaseSchema = z.object({
+  purchaseReceipt: requiredText(
+    "Escribe el número de comprobante (boleta o factura).",
+    30,
+  ),
+  purchaseDate: z
+    .string({ error: "Escribe la fecha de compra." })
+    .trim()
+    .min(1, { error: "Escribe la fecha de compra." })
+    .refine(isPlainDate, { error: "Escribe una fecha válida." })
+    .refine((date) => date <= todayInLima(), {
+      error: "La fecha de compra no puede ser posterior a hoy.",
+    }),
+  warrantyMonths: z
+    .string({ error: "Escribe el plazo en meses." })
+    .trim()
+    .min(1, { error: "Escribe el plazo en meses." })
+    .regex(/^\d+$/, { error: "Escribe un número entero de meses." })
+    .transform(Number)
+    .pipe(
+      z
+        .number()
+        .min(1, { error: "El plazo debe ser de 1 a 120 meses." })
+        .max(120, { error: "El plazo debe ser de 1 a 120 meses." }),
+    ),
+  warrantyException: z.boolean(),
+});
+
+export type WarrantyPurchaseInput = z.infer<typeof warrantyPurchaseSchema>;
+
+const WARRANTY_KEYS = [
+  "purchaseReceipt",
+  "purchaseDate",
+  "warrantyMonths",
+  "warrantyException",
+] as const;
+
 const accessoriesSchema = z
   .array(z.enum(Accessory, { error: "Revisa los accesorios." }), {
     error: "Revisa los accesorios.",
@@ -53,7 +96,35 @@ const orderFields = {
   accessoriesOther: optionalText(120),
   physicalConditions: conditionsSchema,
   physicalNotes: optionalText(500),
+  // Datos de compra (HU-16): obligatorios solo en garantía (ver refineWarranty).
+  purchaseReceipt: z.string(),
+  purchaseDate: z.string(),
+  warrantyMonths: z.string(),
+  warrantyException: z.boolean(),
 };
+
+/** HU-16, criterio 1: en garantía, los datos de compra son obligatorios. */
+function refineWarranty(
+  order: {
+    type: OrderType;
+    purchaseReceipt: string;
+    purchaseDate: string;
+    warrantyMonths: string;
+    warrantyException: boolean;
+  },
+  context: z.RefinementCtx,
+) {
+  if (order.type !== "WARRANTY") return;
+  const result = warrantyPurchaseSchema.safeParse(order);
+  if (result.success) return;
+  for (const issue of result.error.issues) {
+    context.addIssue({
+      code: "custom",
+      path: issue.path,
+      message: issue.message,
+    });
+  }
+}
 
 function refineAccessories(
   order: { accessories: Accessory[]; accessoriesOther: string | null },
@@ -82,19 +153,39 @@ function onlyIfValid(fields: readonly string[]) {
 }
 const CUSTOMER_KEYS = ["documentType", "documentNumber", "name"];
 const ACCESSORY_KEYS = ["accessories", "accessoriesOther"];
+const WARRANTY_REFINE_KEYS = ["type", ...WARRANTY_KEYS];
 
 /** Crear una orden (HU-04 a HU-07). Las fotos se validan aparte, por sus bytes. */
 export const orderCreateSchema = z
   .object(orderFields)
   .superRefine(refineCustomer, onlyIfValid(CUSTOMER_KEYS))
   .superRefine(refineAccessories, onlyIfValid(ACCESSORY_KEYS))
-  .transform((order) => ({
-    ...order,
-    // "Otros" solo se guarda si se marcó la casilla.
-    accessoriesOther: order.accessories.includes("OTHER")
-      ? order.accessoriesOther
-      : null,
-  }));
+  .superRefine(refineWarranty, onlyIfValid(WARRANTY_REFINE_KEYS))
+  .transform(
+    ({
+      purchaseReceipt,
+      purchaseDate,
+      warrantyMonths,
+      warrantyException,
+      ...order
+    }) => ({
+      ...order,
+      // "Otros" solo se guarda si se marcó la casilla.
+      accessoriesOther: order.accessories.includes("OTHER")
+        ? order.accessoriesOther
+        : null,
+      // Ya validados por refineWarranty; en servicio técnico no se guardan.
+      warranty:
+        order.type === "WARRANTY"
+          ? warrantyPurchaseSchema.parse({
+              purchaseReceipt,
+              purchaseDate,
+              warrantyMonths,
+              warrantyException,
+            })
+          : null,
+    }),
+  );
 
 /** Variante del formulario del ADMIN_GENERAL: la sucursal es obligatoria. */
 export const orderCreateWithBranchSchema = z
@@ -106,7 +197,8 @@ export const orderCreateWithBranchSchema = z
       .min(1, { error: "Elige la sucursal." }),
   })
   .superRefine(refineCustomer, onlyIfValid(CUSTOMER_KEYS))
-  .superRefine(refineAccessories, onlyIfValid(ACCESSORY_KEYS));
+  .superRefine(refineAccessories, onlyIfValid(ACCESSORY_KEYS))
+  .superRefine(refineWarranty, onlyIfValid(WARRANTY_REFINE_KEYS));
 
 export type OrderCreateInput = z.infer<typeof orderCreateSchema>;
 

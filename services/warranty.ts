@@ -6,6 +6,7 @@ import {
   addDays,
   addMonths,
   daysBetween,
+  formatPlainDate,
   isPlainDate,
   type PlainDate,
 } from "@/lib/dates";
@@ -102,4 +103,46 @@ function assertPlainDate(value: PlainDate, label: string): void {
   if (!isPlainDate(value)) {
     throw new RangeError(`La ${label} no es una fecha válida: "${value}".`);
   }
+}
+
+export type WarrantyIntakeDecision = {
+  isValid: boolean;
+  expiresOn: PlainDate;
+  /** Acción del cuadro (INGRESADO_GARANTIA → …) que aplica el administrador. */
+  action: "WARRANTY_VALID" | "WARRANTY_EXPIRED";
+  /** Texto para el historial y el detalle. */
+  detail: string;
+};
+
+/**
+ * Decide el paso desde INGRESADO_GARANTIA con los datos de compra (HU-16):
+ * vigente o con excepción de la marca → "Garantía vigente" (EVALUACION_GARANTIA);
+ * vencida → "Garantía vencida" (EN_DIAGNOSTICO, servicio técnico).
+ */
+export function decideWarrantyIntake(
+  input: ProductWarrantyInput,
+): WarrantyIntakeDecision {
+  const result = evaluateProductWarranty(input);
+  const until = formatPlainDate(result.expiresOn);
+  if (result.isValid) {
+    return {
+      isValid: true,
+      expiresOn: result.expiresOn,
+      action: "WARRANTY_VALID",
+      detail: `Garantía vigente hasta el ${until}.`,
+    };
+  }
+  return input.brandException
+    ? {
+        isValid: false,
+        expiresOn: result.expiresOn,
+        action: "WARRANTY_VALID",
+        detail: `Garantía vencida el ${until}, con excepción aprobada por la marca.`,
+      }
+    : {
+        isValid: false,
+        expiresOn: result.expiresOn,
+        action: "WARRANTY_EXPIRED",
+        detail: `Garantía vencida el ${until}: pasa a servicio técnico.`,
+      };
 }

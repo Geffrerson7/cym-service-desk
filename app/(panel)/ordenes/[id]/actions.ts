@@ -14,6 +14,7 @@ import {
   orderDeliverySchema,
   orderEditSchema,
   orderNoteSchema,
+  warrantyPurchaseSchema,
 } from "@/lib/schemas/order";
 import { getCurrentUser } from "@/services/auth";
 import {
@@ -21,6 +22,7 @@ import {
   assignTechnician,
   deliverOrder,
   editOrderDetails,
+  registerWarrantyPurchase,
 } from "@/services/orders";
 
 /** Asigna o cambia el técnico de la orden (HU-10). */
@@ -145,6 +147,37 @@ export async function editOrderAction(
   } catch (error) {
     console.error(
       `[editOrderAction] error inesperado (usuario ${user.id}):`,
+      error instanceof Error ? error.name : "desconocido",
+    );
+    return fail(UNEXPECTED_ERROR);
+  }
+  refresh();
+  return { ok: true, data: null };
+}
+
+/** Registra los datos de compra de una orden de garantía (HU-16). */
+export async function registerWarrantyPurchaseAction(
+  orderId: string,
+  _previous: ActionResult<null> | null,
+  formData: FormData,
+): Promise<ActionResult<null>> {
+  const user = await getCurrentUser();
+  if (!user) return fail(SESSION_EXPIRED);
+
+  const parsed = warrantyPurchaseSchema.safeParse({
+    purchaseReceipt: text(formData, "purchaseReceipt"),
+    purchaseDate: text(formData, "purchaseDate"),
+    warrantyMonths: text(formData, "warrantyMonths"),
+    warrantyException: formData.get("warrantyException") === "on",
+  });
+  if (!parsed.success) return failFromZod(parsed.error);
+
+  try {
+    const result = await registerWarrantyPurchase(user, orderId, parsed.data);
+    if (!result.ok) return result;
+  } catch (error) {
+    console.error(
+      `[registerWarrantyPurchaseAction] error inesperado (usuario ${user.id}):`,
       error instanceof Error ? error.name : "desconocido",
     );
     return fail(UNEXPECTED_ERROR);

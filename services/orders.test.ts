@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { OrderStatus } from "@/generated/prisma/enums";
 import type { OrderCreateInput } from "@/lib/schemas/order";
@@ -18,6 +18,7 @@ const orderRepo = vi.hoisted(() => ({
   deliverOrder: vi.fn(),
   findOrderForEdit: vi.fn(),
   updateOrderDetails: vi.fn(),
+  registerWarrantyPurchase: vi.fn(),
 }));
 const branchRepo = vi.hoisted(() => ({
   findBranchById: vi.fn(),
@@ -71,6 +72,9 @@ const {
   getOrderEditOptions,
   EDIT_ON_FINISHED_ORDER,
   NOTHING_TO_UPDATE,
+  registerWarrantyPurchase,
+  PURCHASE_AFTER_INTAKE,
+  WARRANTY_ALREADY_REGISTERED,
 } = await import("@/services/orders");
 
 const general: SessionUser = {
@@ -115,6 +119,7 @@ const input: OrderCreateInput = {
   accessoriesOther: null,
   physicalConditions: ["SCRATCHES"],
   physicalNotes: null,
+  warranty: null,
 };
 
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]);
@@ -161,10 +166,15 @@ describe("createOrder (HU-04 a HU-07)", () => {
     );
   });
 
-  it("garantía ingresa como INGRESADO_GARANTIA (HU-04, criterio 4)", async () => {
-    await createOrder(branchAdmin, { ...input, type: "WARRANTY" }, []);
+  it("servicio técnico no guarda datos de compra ni cambia de estado", async () => {
+    await createOrder(branchAdmin, input, []);
     expect(orderRepo.createServiceOrder).toHaveBeenCalledWith(
-      expect.objectContaining({ status: "INGRESADO_GARANTIA" }),
+      expect.objectContaining({
+        status: "INGRESADO",
+        warranty: null,
+        statusChange: null,
+        receivedAt: expect.any(Date),
+      }),
     );
   });
 
@@ -424,6 +434,11 @@ const storedOrder = {
   receivedAt: new Date("2026-12-01T15:00:00Z"),
   branchId: "b1",
   technicianId: null,
+  equipmentTypeId: "laptop",
+  purchaseReceipt: null,
+  purchaseDate: null,
+  warrantyMonths: null,
+  warrantyException: false,
   brand: null,
   model: null,
   serialNumber: null,
@@ -494,6 +509,8 @@ describe("getOrderDetail (HU-09)", () => {
       canDeliver: false,
       showEdit: true,
       canEdit: true,
+      showWarrantyPurchase: false,
+      canWarrantyPurchase: false,
     });
   });
 
@@ -533,6 +550,8 @@ describe("getOrderDetail (HU-09)", () => {
       canDeliver: false,
       showEdit: true,
       canEdit: false,
+      showWarrantyPurchase: false,
+      canWarrantyPurchase: false,
     });
 
     orderRepo.findOrderDetail.mockResolvedValue({
@@ -1383,5 +1402,253 @@ describe("editOrderDetails (corrección de datos de la orden)", () => {
       { id: "laptop", name: "Laptop" },
     ]);
     await expect(getOrderEditOptions(technician, "o1")).resolves.toBeNull();
+  });
+});
+
+describe("garantía de producto al registrar la orden (HU-16)", () => {
+  const purchase = {
+    purchaseReceipt: "B001-123",
+    purchaseDate: "2026-01-10",
+    warrantyMonths: 12,
+    warrantyException: false,
+  };
+  const warrantyInput = { ...input, type: "WARRANTY" as const };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("vigente: pasa a EVALUACION_GARANTIA y guarda los datos (criterios 1 y 2)", async () => {
+    vi.setSystemTime(new Date("2026-12-02T15:00:00Z"));
+    await createOrder(
+      branchAdmin,
+      { ...warrantyInput, warranty: purchase },
+      [],
+    );
+    expect(orderRepo.createServiceOrder).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: "INGRESADO_GARANTIA",
+        receivedAt: new Date("2026-12-02T15:00:00Z"),
+        warranty: {
+          purchaseReceipt: "B001-123",
+          purchaseDate: new Date("2026-01-10T00:00:00Z"),
+          warrantyMonths: 12,
+          warrantyException: false,
+        },
+        statusChange: {
+          toStatus: "EVALUACION_GARANTIA",
+          detail: "Garantía vigente hasta el 10/01/2027.",
+        },
+      }),
+    );
+  });
+
+  it("vencida: pasa a EN_DIAGNOSTICO como servicio técnico (criterio 3)", async () => {
+    vi.setSystemTime(new Date("2027-01-11T15:00:00Z"));
+    await createOrder(
+      branchAdmin,
+      { ...warrantyInput, warranty: purchase },
+      [],
+    );
+    expect(orderRepo.createServiceOrder).toHaveBeenCalledWith(
+      expect.objectContaining({
+        statusChange: {
+          toStatus: "EN_DIAGNOSTICO",
+          detail: "Garantía vencida el 10/01/2027: pasa a servicio técnico.",
+        },
+      }),
+    );
+  });
+
+  it("vencida con excepción de la marca: pasa a EVALUACION_GARANTIA (criterio 4)", async () => {
+    vi.setSystemTime(new Date("2027-01-11T15:00:00Z"));
+    await createOrder(
+      branchAdmin,
+      { ...warrantyInput, warranty: { ...purchase, warrantyException: true } },
+      [],
+    );
+    expect(orderRepo.createServiceOrder).toHaveBeenCalledWith(
+      expect.objectContaining({
+        warranty: expect.objectContaining({ warrantyException: true }),
+        statusChange: {
+          toStatus: "EVALUACION_GARANTIA",
+          detail:
+            "Garantía vencida el 10/01/2027, con excepción aprobada por la marca.",
+        },
+      }),
+    );
+  });
+
+  it("la excepción no se guarda si la garantía está vigente", async () => {
+    vi.setSystemTime(new Date("2026-12-02T15:00:00Z"));
+    await createOrder(
+      branchAdmin,
+      { ...warrantyInput, warranty: { ...purchase, warrantyException: true } },
+      [],
+    );
+    expect(orderRepo.createServiceOrder).toHaveBeenCalledWith(
+      expect.objectContaining({
+        warranty: expect.objectContaining({ warrantyException: false }),
+      }),
+    );
+  });
+
+  it("usa el día de ingreso en Lima: 23:30 del último día sigue vigente", async () => {
+    // 2027-01-11 04:30 UTC = 2027-01-10 23:30 en Lima (último día de garantía).
+    vi.setSystemTime(new Date("2027-01-11T04:30:00Z"));
+    await createOrder(
+      branchAdmin,
+      { ...warrantyInput, warranty: purchase },
+      [],
+    );
+    expect(orderRepo.createServiceOrder).toHaveBeenCalledWith(
+      expect.objectContaining({
+        statusChange: expect.objectContaining({
+          toStatus: "EVALUACION_GARANTIA",
+        }),
+      }),
+    );
+  });
+
+  it("sin datos de compra no se registra una garantía", async () => {
+    vi.setSystemTime(new Date("2026-12-02T15:00:00Z"));
+    await expect(
+      createOrder(branchAdmin, warrantyInput, []),
+    ).resolves.toMatchObject({ ok: false });
+    expect(orderRepo.createServiceOrder).not.toHaveBeenCalled();
+  });
+});
+
+describe("registerWarrantyPurchase (HU-16, órdenes que ingresaron sin datos)", () => {
+  const stored = {
+    id: "o1",
+    number: "SDU-000002",
+    type: "WARRANTY",
+    status: "INGRESADO_GARANTIA",
+    receivedAt: new Date("2026-12-02T15:00:00Z"),
+    branchId: "b1",
+    technicianId: "t1",
+    technician: { name: "Luis Técnico" },
+  };
+  const purchase = {
+    purchaseReceipt: "F001-77",
+    purchaseDate: "2026-01-10",
+    warrantyMonths: 12,
+    warrantyException: false,
+  };
+
+  beforeEach(() => {
+    orderRepo.findOrderForUpdate.mockResolvedValue(stored);
+    orderRepo.registerWarrantyPurchase.mockResolvedValue(true);
+  });
+
+  it("evalúa con la fecha de ingreso de la orden, no con la de hoy", async () => {
+    vi.useFakeTimers();
+    // Hoy ya venció (vencía el 10/01/2027), pero al ingresar (02/12/2026) seguía vigente.
+    vi.setSystemTime(new Date("2027-07-01T15:00:00Z"));
+    try {
+      await expect(
+        registerWarrantyPurchase(branchAdmin, "o1", purchase),
+      ).resolves.toEqual({ ok: true, data: { status: "EVALUACION_GARANTIA" } });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(orderRepo.registerWarrantyPurchase).toHaveBeenCalledWith({
+      orderId: "o1",
+      actorId: "recepcion",
+      warranty: {
+        purchaseReceipt: "F001-77",
+        purchaseDate: new Date("2026-01-10T00:00:00Z"),
+        warrantyMonths: 12,
+        warrantyException: false,
+      },
+      fromStatus: "INGRESADO_GARANTIA",
+      toStatus: "EVALUACION_GARANTIA",
+      detail: "Garantía vigente hasta el 10/01/2027.",
+    });
+  });
+
+  it("la compra no puede ser posterior al ingreso", async () => {
+    await expect(
+      registerWarrantyPurchase(branchAdmin, "o1", {
+        ...purchase,
+        purchaseDate: "2026-12-05",
+      }),
+    ).resolves.toEqual({
+      ok: false,
+      error: PURCHASE_AFTER_INTAKE,
+      fieldErrors: { purchaseDate: PURCHASE_AFTER_INTAKE },
+    });
+  });
+
+  it("solo en garantías en INGRESADO_GARANTIA", async () => {
+    for (const changes of [
+      { status: "EVALUACION_GARANTIA" },
+      { type: "SERVICE", status: "INGRESADO" },
+    ]) {
+      orderRepo.findOrderForUpdate.mockResolvedValue({ ...stored, ...changes });
+      await expect(
+        registerWarrantyPurchase(branchAdmin, "o1", purchase),
+      ).resolves.toEqual({ ok: false, error: WARRANTY_ALREADY_REGISTERED });
+    }
+    expect(orderRepo.registerWarrantyPurchase).not.toHaveBeenCalled();
+  });
+
+  it("solo el administrador de la sucursal o el general; nunca técnico ni DEMO", async () => {
+    for (const [user, error] of [
+      [{ ...branchAdmin, branchId: "b2" }, FORBIDDEN],
+      [technician, FORBIDDEN],
+      [demo, DEMO_READ_ONLY],
+    ] as const) {
+      await expect(
+        registerWarrantyPurchase(user, "o1", purchase),
+      ).resolves.toEqual({ ok: false, error });
+    }
+  });
+
+  it("rechaza si la orden cambió mientras tanto", async () => {
+    orderRepo.registerWarrantyPurchase.mockResolvedValue(false);
+    await expect(
+      registerWarrantyPurchase(general, "o1", purchase),
+    ).resolves.toEqual({ ok: false, error: ORDER_CHANGED });
+  });
+
+  it("el detalle muestra la vigencia y el botón solo cuando faltan los datos", async () => {
+    orderRepo.findOrderDetail.mockResolvedValue({
+      ...storedOrder,
+      type: "WARRANTY",
+      status: "INGRESADO_GARANTIA",
+    });
+    const pending = await getOrderDetail(branchAdmin, "o1");
+    if (pending.status !== "ok") throw new Error("se esperaba ok");
+    expect(pending.order.warranty).toBeNull();
+    expect(pending.order.permissions).toMatchObject({
+      showWarrantyPurchase: true,
+      canWarrantyPurchase: true,
+    });
+
+    orderRepo.findOrderDetail.mockResolvedValue({
+      ...storedOrder,
+      type: "WARRANTY",
+      status: "EN_DIAGNOSTICO",
+      purchaseReceipt: "B001-1",
+      purchaseDate: new Date("2025-01-10T00:00:00Z"),
+      warrantyMonths: 6,
+      warrantyException: false,
+    });
+    const expired = await getOrderDetail(branchAdmin, "o1");
+    if (expired.status !== "ok") throw new Error("se esperaba ok");
+    expect(expired.order.warranty).toEqual({
+      purchaseReceipt: "B001-1",
+      purchaseDate: "10/01/2025",
+      warrantyMonths: 6,
+      expiresOn: "10/07/2025",
+      isValid: false,
+      exception: false,
+    });
+    expect(expired.order.permissions.showWarrantyPurchase).toBe(false);
   });
 });

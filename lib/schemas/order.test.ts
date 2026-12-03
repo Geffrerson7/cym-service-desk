@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { fieldErrorsFromZod } from "@/lib/validation";
 
@@ -11,6 +11,7 @@ import {
   orderEditSchema,
   orderNoteSchema,
   orderStatusChangeSchema,
+  warrantyPurchaseSchema,
 } from "./order";
 
 const valid = {
@@ -29,6 +30,10 @@ const valid = {
   accessoriesOther: "",
   physicalConditions: [],
   physicalNotes: "",
+  purchaseReceipt: "",
+  purchaseDate: "",
+  warrantyMonths: "",
+  warrantyException: false,
 };
 
 function errorsOf(input: unknown) {
@@ -319,5 +324,82 @@ describe("orderEditSchema (corrección de datos)", () => {
     const messages = result.error?.issues.map((issue) => issue.message);
     expect(messages).toContain("Escribe el motivo de la corrección.");
     expect(messages).toContain("Describe la falla reportada.");
+  });
+});
+
+describe("datos de compra de la garantía (HU-16, criterio 1)", () => {
+  const purchase = {
+    purchaseReceipt: " B001-123 ",
+    purchaseDate: "2026-01-10",
+    warrantyMonths: "12",
+    warrantyException: false,
+  };
+
+  it("convierte el plazo a número y limpia el comprobante", () => {
+    expect(warrantyPurchaseSchema.parse(purchase)).toEqual({
+      ...purchase,
+      purchaseReceipt: "B001-123",
+      warrantyMonths: 12,
+    });
+  });
+
+  it("rechaza fecha inválida o futura y plazos fuera de 1 a 120 meses", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-02T15:00:00Z"));
+    try {
+      for (const [field, value] of [
+        ["purchaseDate", "2026-02-30"],
+        ["purchaseDate", "2026-12-03"],
+        ["warrantyMonths", "0"],
+        ["warrantyMonths", "121"],
+        ["warrantyMonths", "1.5"],
+        ["purchaseReceipt", "  "],
+      ] as const) {
+        const result = warrantyPurchaseSchema.safeParse({
+          ...purchase,
+          [field]: value,
+        });
+        expect(result.success, `${field}=${value}`).toBe(false);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("en garantía los datos de compra son obligatorios; en servicio no", () => {
+    const base = {
+      ...valid,
+      purchaseReceipt: "",
+      purchaseDate: "",
+      warrantyMonths: "",
+      warrantyException: false,
+    };
+    const service = orderCreateSchema.parse({ ...base, type: "SERVICE" });
+    expect(service.warranty).toBeNull();
+
+    const result = orderCreateSchema.safeParse({ ...base, type: "WARRANTY" });
+    expect(result.success).toBe(false);
+    const fields = Object.keys(fieldErrorsFromZod(result.error!));
+    expect(fields).toEqual(
+      expect.arrayContaining([
+        "purchaseReceipt",
+        "purchaseDate",
+        "warrantyMonths",
+      ]),
+    );
+
+    const warranty = orderCreateSchema.parse({
+      ...base,
+      type: "WARRANTY",
+      purchaseReceipt: "B001-1",
+      purchaseDate: "2026-01-10",
+      warrantyMonths: "12",
+    });
+    expect(warranty.warranty).toEqual({
+      purchaseReceipt: "B001-1",
+      purchaseDate: "2026-01-10",
+      warrantyMonths: 12,
+      warrantyException: false,
+    });
   });
 });

@@ -35,6 +35,20 @@ export type NewServiceOrder = {
   physicalConditions: PhysicalCondition[];
   physicalNotes: string | null;
   photoPublicIds: string[];
+  /** Fecha y hora de ingreso: la misma con la que se evaluó la garantía. */
+  receivedAt: Date;
+  /** Datos de compra (solo garantía, HU-16). */
+  warranty: WarrantyPurchaseData | null;
+  /** Paso automático desde el estado inicial (garantía vigente o vencida). */
+  statusChange: { toStatus: OrderStatus; detail: string } | null;
+};
+
+export type WarrantyPurchaseData = {
+  purchaseReceipt: string;
+  /** Columna @db.Date (medianoche UTC del día calendario). */
+  purchaseDate: Date;
+  warrantyMonths: number;
+  warrantyException: boolean;
 };
 
 /**
@@ -44,7 +58,9 @@ export type NewServiceOrder = {
  *    mismo correlativo (HU-04, criterio 2). Nunca count() + 1.
  * 2. Crea o actualiza el cliente global por su documento (DNI o RUC). El
  *    documento y el nombre no cambian; solo el WhatsApp y el correo.
- * 3. Crea la orden con sus fotos y la primera entrada del historial.
+ * 3. Crea la orden con sus fotos y la primera entrada del historial. En
+ *    garantía guarda los datos de compra y, si corresponde, el paso automático
+ *    a EVALUACION_GARANTIA o EN_DIAGNOSTICO (HU-16) en el historial.
  */
 export function createServiceOrder(data: NewServiceOrder) {
   return prisma.$transaction(async (tx) => {
@@ -75,7 +91,9 @@ export function createServiceOrder(data: NewServiceOrder) {
         number,
         trackingToken: data.trackingToken,
         type: data.type,
-        status: data.status,
+        status: data.statusChange?.toStatus ?? data.status,
+        receivedAt: data.receivedAt,
+        ...(data.warranty ?? {}),
         branchId: data.branchId,
         customerId: customer.id,
         createdById: data.createdById,
@@ -92,12 +110,28 @@ export function createServiceOrder(data: NewServiceOrder) {
           create: data.photoPublicIds.map((publicId) => ({ publicId })),
         },
         events: {
-          create: {
-            type: "CREATED",
-            actorId: data.createdById,
-            toStatus: data.status,
-            detail: `Orden ${number} registrada.`,
-          },
+          create: [
+            {
+              type: "CREATED",
+              actorId: data.createdById,
+              toStatus: data.status,
+              detail: `Orden ${number} registrada.`,
+              createdAt: data.receivedAt,
+            },
+            // Un milisegundo después, para que el historial quede en orden.
+            ...(data.statusChange
+              ? [
+                  {
+                    type: "STATUS_CHANGED" as const,
+                    actorId: data.createdById,
+                    fromStatus: data.status,
+                    toStatus: data.statusChange.toStatus,
+                    detail: data.statusChange.detail,
+                    createdAt: new Date(data.receivedAt.getTime() + 1),
+                  },
+                ]
+              : []),
+          ],
         },
       },
       select: { id: true, number: true },
@@ -197,6 +231,10 @@ export function findOrderDetail(id: string) {
       physicalNotes: true,
       equipmentTypeId: true,
       deliveredAt: true,
+      purchaseReceipt: true,
+      purchaseDate: true,
+      warrantyMonths: true,
+      warrantyException: true,
       branch: {
         select: {
           name: true,
@@ -244,7 +282,9 @@ export function findOrderForUpdate(id: string) {
     select: {
       id: true,
       number: true,
+      type: true,
       status: true,
+      receivedAt: true,
       branchId: true,
       technicianId: true,
       technician: { select: { name: true } },
@@ -491,6 +531,42 @@ export function updateOrderDetails(data: {
         orderId: data.orderId,
         type: "DETAILS_UPDATED",
         actorId: data.actorId,
+        detail: data.detail,
+      },
+    });
+    return true;
+  });
+}
+
+// ── Datos de compra de una orden de garantía (HU-16) ────────────
+
+/**
+ * Guarda los datos de compra y aplica el paso desde INGRESADO_GARANTIA solo si
+ * la orden sigue en ese estado. Historial en la misma transacción. false si la
+ * orden cambió.
+ */
+export function registerWarrantyPurchase(data: {
+  orderId: string;
+  actorId: string;
+  warranty: WarrantyPurchaseData;
+  fromStatus: OrderStatus;
+  toStatus: OrderStatus;
+  detail: string;
+}): Promise<boolean> {
+  return prisma.$transaction(async (tx) => {
+    const { count } = await tx.serviceOrder.updateMany({
+      where: { id: data.orderId, type: "WARRANTY", status: data.fromStatus },
+      data: { ...data.warranty, status: data.toStatus },
+    });
+    if (count === 0) return false;
+
+    await tx.orderEvent.create({
+      data: {
+        orderId: data.orderId,
+        type: "STATUS_CHANGED",
+        actorId: data.actorId,
+        fromStatus: data.fromStatus,
+        toStatus: data.toStatus,
         detail: data.detail,
       },
     });
