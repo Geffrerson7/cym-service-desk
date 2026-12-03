@@ -139,6 +139,8 @@ enum OrderEventType {
   /// Ajuste de la tarifa de diagnóstico o de gestión de esta orden (con motivo).
   TARIFF_ADJUSTED
   PAYMENT_RECORDED
+  /// Corrección de los datos del equipo o de la falla (con motivo y valores anterior y nuevo).
+  DETAILS_UPDATED
   DELIVERED
 }
 
