@@ -22,6 +22,7 @@ import { requireUser } from "@/services/auth";
 import { ORDER_NO_ACCESS } from "@/services/authorization";
 import {
   getOrderDetail,
+  getOrderEditOptions,
   listAssignableTechnicians,
   type OrderDetail,
 } from "@/services/orders";
@@ -30,6 +31,7 @@ import { backToListHref } from "../list-query";
 import { AssignTechnicianButton } from "./assign-technician-button";
 import { CopyLinkButton } from "./copy-link-button";
 import { DeliverOrderButton } from "./deliver-order-button";
+import { EditOrderButton } from "./edit-order-button";
 import { NoteForm } from "./note-form";
 import { OrderHistory } from "./order-history";
 import { PhotoGallery } from "./photo-gallery";
@@ -72,9 +74,14 @@ async function Detail({
   }
 
   const order = result.order;
-  const technicians = order.permissions.showAssign
-    ? ((await listAssignableTechnicians(user, order.id)) ?? [])
-    : [];
+  const [technicians, equipmentTypes] = await Promise.all([
+    order.permissions.showAssign
+      ? listAssignableTechnicians(user, order.id).then((list) => list ?? [])
+      : [],
+    order.permissions.showEdit
+      ? getOrderEditOptions(user, order.id).then((list) => list ?? [])
+      : [],
+  ]);
 
   return (
     <div className="flex flex-col gap-6">
@@ -148,6 +155,21 @@ async function Detail({
                 </span>
               </Field>
             </dl>
+            {order.permissions.showEdit ? (
+              <EditOrderButton
+                orderId={order.id}
+                orderNumber={order.number}
+                initial={{
+                  equipmentTypeId: order.equipmentTypeId,
+                  brand: order.equipment.brand ?? "",
+                  model: order.equipment.model ?? "",
+                  serialNumber: order.equipment.serialNumber ?? "",
+                  reportedFault: order.reportedFault,
+                }}
+                equipmentTypes={equipmentTypes}
+                disabled={!order.permissions.canEdit}
+              />
+            ) : null}
           </Panel>
 
           <Panel title="Accesorios y estado físico">
