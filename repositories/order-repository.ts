@@ -195,6 +195,7 @@ export function findOrderDetail(id: string) {
       accessoriesOther: true,
       physicalConditions: true,
       physicalNotes: true,
+      deliveredAt: true,
       branch: {
         select: {
           name: true,
@@ -385,6 +386,46 @@ export function changeOrderStatus(data: {
         fromStatus: data.expected.status,
         toStatus: data.toStatus,
         detail: data.detail,
+      },
+    });
+    return true;
+  });
+}
+
+// ── Entrega (HU-15) ─────────────────────────────────────────────
+
+/**
+ * Registra la entrega solo si la orden sigue en el estado que vio el
+ * administrador. Apaga la prioridad (un reingreso entregado ya no va primero)
+ * y escribe el historial en la misma transacción. false si la orden cambió.
+ */
+export function deliverOrder(data: {
+  orderId: string;
+  actorId: string;
+  expectedStatus: OrderStatus;
+  toStatus: OrderStatus;
+  deliveredAt: Date;
+}): Promise<boolean> {
+  return prisma.$transaction(async (tx) => {
+    const { count } = await tx.serviceOrder.updateMany({
+      where: { id: data.orderId, status: data.expectedStatus },
+      data: {
+        status: data.toStatus,
+        deliveredAt: data.deliveredAt,
+        isPriority: false,
+      },
+    });
+    if (count === 0) return false;
+
+    await tx.orderEvent.create({
+      data: {
+        orderId: data.orderId,
+        type: "DELIVERED",
+        actorId: data.actorId,
+        fromStatus: data.expectedStatus,
+        toStatus: data.toStatus,
+        detail: "Equipo entregado al cliente.",
+        createdAt: data.deliveredAt,
       },
     });
     return true;

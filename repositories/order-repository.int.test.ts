@@ -350,4 +350,42 @@ suite("order-repository (Postgres)", async () => {
       boardIds.indexOf(first.id),
     );
   });
+  it("registra la entrega, apaga la prioridad y escribe el historial (HU-15)", async () => {
+    const order = await repo.createServiceOrder(newOrder(randomDni()));
+    await prisma.serviceOrder.update({
+      where: { id: order.id },
+      data: { status: "LISTO_PARA_ENTREGA", isPriority: true },
+    });
+    const deliveredAt = new Date("2026-12-03T04:30:00Z");
+    const delivery = {
+      orderId: order.id,
+      actorId: ids.admin,
+      expectedStatus: "LISTO_PARA_ENTREGA" as const,
+      toStatus: "ENTREGADO" as const,
+      deliveredAt,
+    };
+    await expect(repo.deliverOrder(delivery)).resolves.toBe(true);
+    // Segunda vez: la orden ya no está lista para entrega.
+    await expect(repo.deliverOrder(delivery)).resolves.toBe(false);
+
+    const saved = await prisma.serviceOrder.findUniqueOrThrow({
+      where: { id: order.id },
+      select: { status: true, deliveredAt: true, isPriority: true },
+    });
+    expect(saved).toEqual({
+      status: "ENTREGADO",
+      deliveredAt,
+      isPriority: false,
+    });
+    const events = await prisma.orderEvent.findMany({
+      where: { orderId: order.id, type: "DELIVERED" },
+    });
+    expect(events).toEqual([
+      expect.objectContaining({
+        actorId: ids.admin,
+        fromStatus: "LISTO_PARA_ENTREGA",
+        toStatus: "ENTREGADO",
+      }),
+    ]);
+  });
 });

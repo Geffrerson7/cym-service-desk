@@ -1,6 +1,6 @@
 // Órdenes de servicio: registro (HU-04 a HU-07), listado (HU-08),
-// detalle (HU-09), asignación de técnico (HU-10), notas (HU-13) y cambio de
-// estado con el tablero del técnico (HU-14).
+// detalle (HU-09), asignación de técnico (HU-10), notas (HU-13), cambio de
+// estado con el tablero del técnico (HU-14) y entrega (HU-15).
 // Permisos y reglas SIEMPRE aquí; la interfaz solo oculta o deshabilita.
 
 import type {
@@ -333,6 +333,8 @@ export type OrderDetail = {
   accessoriesOther: string | null;
   physicalConditions: PhysicalCondition[];
   physicalNotes: string | null;
+  /** Fecha de entrega al cliente (HU-15, criterio 2); null si no se entregó. */
+  deliveredAt: Date | null;
   technician: { id: string; name: string } | null;
   createdByName: string;
   /** URLs firmadas generadas en cada render; nunca se guardan. */
@@ -357,6 +359,9 @@ export type OrderDetail = {
     canAssign: boolean;
     /** Escribir notas del trabajo: el técnico asignado, mientras la orden esté activa. */
     canAddNote: boolean;
+    /** Registrar la entrega (HU-15, criterio 1); DEMO lo ve deshabilitado. */
+    showDeliver: boolean;
+    canDeliver: boolean;
   };
 };
 
@@ -410,6 +415,7 @@ export async function getOrderDetail(
       accessoriesOther: order.accessoriesOther,
       physicalConditions: order.physicalConditions,
       physicalNotes: order.physicalNotes,
+      deliveredAt: order.deliveredAt,
       technician: order.technician,
       createdByName: order.createdBy.name,
       photos: media
@@ -434,6 +440,10 @@ export async function getOrderDetail(
         showAssign: activeOrder && (canMutate || user.role === "DEMO"),
         canAssign: activeOrder && canMutate,
         canAddNote: checkAddNote(user, order) === null,
+        showDeliver:
+          isReadyForDelivery(order.status) &&
+          (canMutate || user.role === "DEMO"),
+        canDeliver: isReadyForDelivery(order.status) && canMutate,
       },
     },
   };
@@ -758,4 +768,48 @@ export async function changeOrderStatus(
   });
   if (!saved) return fail(ORDER_CHANGED);
   return ok({ status: transition.to });
+}
+
+// ── Entrega (HU-15) ────────────────────────────────────────────
+
+export const NOT_READY_FOR_DELIVERY =
+  "Solo se puede registrar la entrega de una orden lista para entrega.";
+
+/** Estados desde los que el cuadro permite entregar (LISTO_PARA_ENTREGA o LISTO_ENTREGA_GARANTIA). */
+function isReadyForDelivery(status: OrderStatus): boolean {
+  return resolveTransition(status, "DELIVER", "ADMIN").ok;
+}
+
+/**
+ * Registra que el cliente recogió su equipo (HU-15): el administrador de la
+ * sucursal donde está la orden o el ADMIN_GENERAL; DEMO nunca. La orden pasa a
+ * ENTREGADO con la fecha de entrega, deja de tener prioridad y ya no admite
+ * cambios de estado (criterio 4). El cobro se registra en la HU-33.
+ */
+export async function deliverOrder(
+  user: SessionUser,
+  orderId: string,
+  expectedStatus: OrderStatus,
+): Promise<ActionResult<{ deliveredAt: Date }>> {
+  const order = await orderRepository.findOrderForUpdate(orderId);
+  if (!order) return fail(ORDER_NOT_FOUND);
+
+  const denied = checkOrderAdminMutation(user, order.branchId);
+  if (denied) return fail(denied);
+
+  // Otra persona cambió la orden mientras tanto.
+  if (order.status !== expectedStatus) return fail(ORDER_CHANGED);
+  const transition = resolveTransition(order.status, "DELIVER", "ADMIN");
+  if (!transition.ok) return fail(NOT_READY_FOR_DELIVERY);
+
+  const deliveredAt = new Date();
+  const saved = await orderRepository.deliverOrder({
+    orderId,
+    actorId: user.id,
+    expectedStatus: order.status,
+    toStatus: transition.to,
+    deliveredAt,
+  });
+  if (!saved) return fail(ORDER_CHANGED);
+  return ok({ deliveredAt });
 }
