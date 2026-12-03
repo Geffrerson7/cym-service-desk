@@ -9,7 +9,7 @@ import { NoAccess } from "@/components/panel/no-access";
 import { Alert } from "@/components/ui/alert";
 import { buttonClassName } from "@/components/ui/button";
 import { CUSTOMER_NAME_LABELS } from "@/lib/customer-document";
-import { formatLimaDateTime } from "@/lib/dates";
+import { formatLimaDateTime, toLimaPlainDate } from "@/lib/dates";
 import {
   describeAccessories,
   describeConditions,
@@ -35,6 +35,7 @@ import { EditOrderButton } from "./edit-order-button";
 import { NoteForm } from "./note-form";
 import { OrderHistory } from "./order-history";
 import { PhotoGallery } from "./photo-gallery";
+import { WarrantyPurchaseButton } from "./warranty-purchase-button";
 
 export const metadata: Metadata = { title: "Detalle de la orden" };
 
@@ -221,6 +222,45 @@ async function Detail({
               />
             ) : null}
           </Panel>
+
+          {order.warranty ? (
+            <Panel title="Garantía">
+              <p className="font-medium text-fg">
+                {order.warranty.isValid
+                  ? "Garantía vigente"
+                  : order.warranty.exception
+                    ? "Garantía vencida · Excepción aprobada por la marca"
+                    : "Garantía vencida"}
+              </p>
+              <dl className="flex flex-col gap-3">
+                <Field label="Comprobante" mono>
+                  {order.warranty.purchaseReceipt}
+                </Field>
+                <Field label="Fecha de compra">
+                  {order.warranty.purchaseDate}
+                </Field>
+                <Field label="Plazo">
+                  {order.warranty.warrantyMonths === 1
+                    ? "1 mes"
+                    : `${order.warranty.warrantyMonths} meses`}
+                </Field>
+                <Field label="Vence el">{order.warranty.expiresOn}</Field>
+              </dl>
+            </Panel>
+          ) : order.permissions.showWarrantyPurchase ? (
+            <Panel title="Garantía">
+              <p className="text-sm text-fg-muted">
+                Faltan los datos de compra para saber si la garantía está
+                vigente.
+              </p>
+              <WarrantyPurchaseButton
+                orderId={order.id}
+                orderNumber={order.number}
+                intakeDate={toLimaPlainDate(order.receivedAt)}
+                disabled={!order.permissions.canWarrantyPurchase}
+              />
+            </Panel>
+          ) : null}
 
           {order.deliveredAt ? (
             <Panel title="Entrega">
