@@ -6,6 +6,8 @@ import {
   orderCreateSchema,
   orderCreateWithBranchSchema,
   orderFiltersSchema,
+  ACCESSORIES_NOT_CHECKED,
+  orderDeliverySchema,
   orderNoteSchema,
   orderStatusChangeSchema,
 } from "./order";
@@ -267,5 +269,22 @@ describe("orderStatusChangeSchema (HU-14)", () => {
       { ...base, detail: "x".repeat(2001) },
     );
     expect(result.success).toBe(false);
+  });
+});
+
+describe("orderDeliverySchema (HU-15)", () => {
+  it("exige verificar los accesorios con el cliente (criterio 3)", () => {
+    const result = orderDeliverySchema.safeParse({
+      expectedStatus: "LISTO_PARA_ENTREGA",
+      accessoriesChecked: false,
+    });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0]?.message).toBe(ACCESSORIES_NOT_CHECKED);
+    expect(
+      orderDeliverySchema.safeParse({
+        expectedStatus: "LISTO_PARA_ENTREGA",
+        accessoriesChecked: true,
+      }).success,
+    ).toBe(true);
   });
 });

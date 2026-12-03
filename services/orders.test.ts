@@ -15,6 +15,7 @@ const orderRepo = vi.hoisted(() => ({
   addOrderNote: vi.fn(),
   listBoardOrders: vi.fn(),
   changeOrderStatus: vi.fn(),
+  deliverOrder: vi.fn(),
 }));
 const branchRepo = vi.hoisted(() => ({
   findBranchById: vi.fn(),
@@ -62,6 +63,8 @@ const {
   getTechnicianBoard,
   INVALID_TRANSITION,
   STATUS_CHANGE_ON_FINISHED_ORDER,
+  deliverOrder,
+  NOT_READY_FOR_DELIVERY,
 } = await import("@/services/orders");
 
 const general: SessionUser = {
@@ -423,6 +426,7 @@ const storedOrder = {
   accessoriesOther: null,
   physicalConditions: [],
   physicalNotes: null,
+  deliveredAt: null,
   branch: {
     name: "Trujillo Centro",
     address: "Jr. Pizarro 123",
@@ -479,6 +483,9 @@ describe("getOrderDetail (HU-09)", () => {
       canAssign: true,
       // Las notas del trabajo las escribe el técnico asignado (HU-13).
       canAddNote: false,
+      // Aún no está lista para entrega (HU-15).
+      showDeliver: false,
+      canDeliver: false,
     });
   });
 
@@ -514,6 +521,8 @@ describe("getOrderDetail (HU-09)", () => {
       showAssign: true,
       canAssign: false,
       canAddNote: false,
+      showDeliver: false,
+      canDeliver: false,
     });
 
     orderRepo.findOrderDetail.mockResolvedValue({
@@ -1089,5 +1098,128 @@ describe("getTechnicianBoard (HU-14)", () => {
         ],
       ],
     ]);
+  });
+});
+
+describe("deliverOrder (HU-15)", () => {
+  const ready = {
+    id: "o1",
+    number: "TRU-000001",
+    status: "LISTO_PARA_ENTREGA",
+    branchId: "b1",
+    technicianId: "t1",
+    technician: { name: "Luis Técnico" },
+  };
+
+  beforeEach(() => {
+    orderRepo.findOrderForUpdate.mockResolvedValue(ready);
+    orderRepo.deliverOrder.mockResolvedValue(true);
+  });
+
+  it("pasa a ENTREGADO con la fecha de entrega (criterio 2)", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-03T04:30:00Z")); // 23:30 del 2 en Lima
+    try {
+      await expect(
+        deliverOrder(branchAdmin, "o1", "LISTO_PARA_ENTREGA"),
+      ).resolves.toEqual({
+        ok: true,
+        data: { deliveredAt: new Date("2026-12-03T04:30:00Z") },
+      });
+      expect(orderRepo.deliverOrder).toHaveBeenCalledWith({
+        orderId: "o1",
+        actorId: "recepcion",
+        expectedStatus: "LISTO_PARA_ENTREGA",
+        toStatus: "ENTREGADO",
+        deliveredAt: new Date("2026-12-03T04:30:00Z"),
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("también desde LISTO_ENTREGA_GARANTIA", async () => {
+    orderRepo.findOrderForUpdate.mockResolvedValue({
+      ...ready,
+      status: "LISTO_ENTREGA_GARANTIA",
+    });
+    await expect(
+      deliverOrder(general, "o1", "LISTO_ENTREGA_GARANTIA"),
+    ).resolves.toMatchObject({ ok: true });
+  });
+
+  it("solo el administrador de la sucursal o el general; nunca técnico ni DEMO (criterio 1)", async () => {
+    for (const [user, error] of [
+      [{ ...branchAdmin, branchId: "b2" }, FORBIDDEN],
+      [technician, FORBIDDEN],
+      [demo, DEMO_READ_ONLY],
+    ] as const) {
+      await expect(
+        deliverOrder(user, "o1", "LISTO_PARA_ENTREGA"),
+      ).resolves.toEqual({ ok: false, error });
+    }
+    expect(orderRepo.deliverOrder).not.toHaveBeenCalled();
+  });
+
+  it("solo desde los estados listos para entrega; ENTREGADO ya no cambia (criterios 1 y 4)", async () => {
+    for (const status of [
+      "EN_REPARACION",
+      "ENVIADO_A_STA",
+      "ENTREGADO",
+      "CERRADO_NOTA_CREDITO",
+    ]) {
+      orderRepo.findOrderForUpdate.mockResolvedValue({ ...ready, status });
+      await expect(
+        deliverOrder(branchAdmin, "o1", status as OrderStatus),
+      ).resolves.toEqual({ ok: false, error: NOT_READY_FOR_DELIVERY });
+    }
+    expect(orderRepo.deliverOrder).not.toHaveBeenCalled();
+  });
+
+  it("rechaza si la orden cambió mientras el administrador la veía", async () => {
+    await expect(
+      deliverOrder(branchAdmin, "o1", "LISTO_ENTREGA_GARANTIA"),
+    ).resolves.toEqual({ ok: false, error: ORDER_CHANGED });
+
+    orderRepo.deliverOrder.mockResolvedValue(false);
+    await expect(
+      deliverOrder(branchAdmin, "o1", "LISTO_PARA_ENTREGA"),
+    ).resolves.toEqual({ ok: false, error: ORDER_CHANGED });
+  });
+
+  it("orden inexistente", async () => {
+    orderRepo.findOrderForUpdate.mockResolvedValue(null);
+    await expect(
+      deliverOrder(branchAdmin, "x", "LISTO_PARA_ENTREGA"),
+    ).resolves.toMatchObject({ ok: false });
+  });
+
+  it("el detalle muestra Registrar entrega solo si está lista; DEMO deshabilitado", async () => {
+    orderRepo.findOrderDetail.mockResolvedValue({
+      ...storedOrder,
+      status: "LISTO_PARA_ENTREGA",
+    });
+    const admin = await getOrderDetail(branchAdmin, "o1");
+    if (admin.status !== "ok") throw new Error("se esperaba ok");
+    expect(admin.order.permissions).toMatchObject({
+      showDeliver: true,
+      canDeliver: true,
+    });
+
+    const demoView = await getOrderDetail(demo, "o1");
+    if (demoView.status !== "ok") throw new Error("se esperaba ok");
+    expect(demoView.order.permissions).toMatchObject({
+      showDeliver: true,
+      canDeliver: false,
+    });
+
+    orderRepo.findOrderDetail.mockResolvedValue({
+      ...storedOrder,
+      status: "LISTO_PARA_ENTREGA",
+      technicianId: "t1",
+    });
+    const tech = await getOrderDetail(technician, "o1");
+    if (tech.status !== "ok") throw new Error("se esperaba ok");
+    expect(tech.order.permissions.showDeliver).toBe(false);
   });
 });

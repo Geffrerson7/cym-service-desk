@@ -162,3 +162,17 @@ export type OrderStatusChangeInput = {
   expectedStatus: OrderStatus;
   detail: string | null;
 };
+
+export const ACCESSORIES_NOT_CHECKED =
+  "Confirma que verificaste el equipo y los accesorios con el cliente.";
+
+/**
+ * Registrar la entrega (HU-15). `expectedStatus` es el estado que veía el
+ * administrador; la verificación de accesorios es obligatoria (criterio 3).
+ */
+export const orderDeliverySchema = z.object({
+  expectedStatus: z.enum(OrderStatus, {
+    error: "Recarga la página e inténtalo de nuevo.",
+  }),
+  accessoriesChecked: z.literal(true, { error: ACCESSORIES_NOT_CHECKED }),
+});
