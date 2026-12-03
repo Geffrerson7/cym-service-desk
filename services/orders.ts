@@ -17,11 +17,18 @@ import { validateEvidencePhotos } from "@/lib/image-validation";
 import { generateTrackingToken, trackingPath } from "@/lib/order-number";
 import { PAGE_SIZE, type Paginated, paginate } from "@/lib/pagination";
 import { type DaySchedule, parseStoredSchedule } from "@/lib/schedule";
+import {
+  dbDateToPlainDate,
+  formatPlainDate,
+  plainDateToDbDate,
+  toLimaPlainDate,
+} from "@/lib/dates";
 import type {
   OrderCreateInput,
   OrderEditInput,
   OrderFilters,
   OrderStatusChangeInput,
+  WarrantyPurchaseInput,
 } from "@/lib/schemas/order";
 import * as branchRepository from "@/repositories/branch-repository";
 import * as customerRepository from "@/repositories/customer-repository";
@@ -54,6 +61,10 @@ import {
   type TransitionAction,
 } from "@/services/order-state-machine";
 import { findOfficialName } from "@/services/decolecta";
+import {
+  decideWarrantyIntake,
+  evaluateProductWarranty,
+} from "@/services/warranty";
 
 export const MEDIA_UNAVAILABLE =
   "La subida de fotos no está disponible en este momento. Quita las fotos para guardar la orden.";
@@ -180,6 +191,19 @@ export async function createOrder(
     });
   }
 
+  // HU-16: en garantía se evalúa la vigencia con la fecha de ingreso.
+  const receivedAt = new Date();
+  const warrantyStep =
+    input.type === "WARRANTY" && input.warranty
+      ? resolveWarrantyStep(INITIAL_STATUS.WARRANTY, input.warranty, receivedAt)
+      : null;
+  if (warrantyStep && !warrantyStep.ok) {
+    return fail(warrantyStep.error, warrantyStep.fieldErrors);
+  }
+  if (input.type === "WARRANTY" && !warrantyStep) {
+    return fail(INVALID_WARRANTY_DATA);
+  }
+
   const photoCheck = validateEvidencePhotos(photos);
   if (!photoCheck.ok)
     return fail(photoCheck.error, { photos: photoCheck.error });
@@ -216,6 +240,11 @@ export async function createOrder(
       physicalConditions: input.physicalConditions,
       physicalNotes: input.physicalNotes,
       photoPublicIds,
+      receivedAt,
+      warranty: warrantyStep?.ok ? warrantyStep.warranty : null,
+      statusChange: warrantyStep?.ok
+        ? { toStatus: warrantyStep.toStatus, detail: warrantyStep.detail }
+        : null,
     });
     return ok(order);
   } catch (error) {
@@ -338,6 +367,16 @@ export type OrderDetail = {
   equipmentTypeId: string;
   /** Fecha de entrega al cliente (HU-15, criterio 2); null si no se entregó. */
   deliveredAt: Date | null;
+  /** Datos de compra y vigencia (HU-16); null si no es garantía o faltan datos. */
+  warranty: {
+    purchaseReceipt: string;
+    purchaseDate: string;
+    warrantyMonths: number;
+    /** Último día de garantía (dd/mm/aaaa), calculado desde la compra. */
+    expiresOn: string;
+    isValid: boolean;
+    exception: boolean;
+  } | null;
   technician: { id: string; name: string } | null;
   createdByName: string;
   /** URLs firmadas generadas en cada render; nunca se guardan. */
@@ -368,6 +407,9 @@ export type OrderDetail = {
     /** Corregir equipo y falla: administradores, orden activa; DEMO deshabilitado. */
     showEdit: boolean;
     canEdit: boolean;
+    /** Registrar datos de compra: garantía en INGRESADO_GARANTIA (HU-16). */
+    showWarrantyPurchase: boolean;
+    canWarrantyPurchase: boolean;
   };
 };
 
@@ -423,6 +465,7 @@ export async function getOrderDetail(
       physicalNotes: order.physicalNotes,
       equipmentTypeId: order.equipmentTypeId,
       deliveredAt: order.deliveredAt,
+      warranty: warrantySummary(order),
       technician: order.technician,
       createdByName: order.createdBy.name,
       photos: media
@@ -453,6 +496,9 @@ export async function getOrderDetail(
         canDeliver: isReadyForDelivery(order.status) && canMutate,
         showEdit: activeOrder && (canMutate || user.role === "DEMO"),
         canEdit: activeOrder && canMutate,
+        showWarrantyPurchase:
+          needsWarrantyPurchase(order) && (canMutate || user.role === "DEMO"),
+        canWarrantyPurchase: needsWarrantyPurchase(order) && canMutate,
       },
     },
   };
@@ -927,4 +973,133 @@ export async function editOrderDetails(
   });
   if (!saved) return fail(ORDER_CHANGED);
   return ok(null);
+}
+
+// ── Garantía de producto: datos de compra y vigencia (HU-16) ───
+
+export const INVALID_WARRANTY_DATA =
+  "Completa los datos de compra de la garantía.";
+export const PURCHASE_AFTER_INTAKE =
+  "La fecha de compra no puede ser posterior a la fecha de ingreso.";
+export const WARRANTY_ALREADY_REGISTERED =
+  "Los datos de compra solo se registran en órdenes de garantía recién ingresadas.";
+
+type WarrantyStep =
+  | {
+      ok: true;
+      warranty: orderRepository.WarrantyPurchaseData;
+      toStatus: OrderStatus;
+      detail: string;
+    }
+  | { ok: false; error: string; fieldErrors?: Record<string, string> };
+
+/**
+ * Paso desde INGRESADO_GARANTIA según la vigencia (HU-16, criterios 2 a 5):
+ * se calcula siempre desde la fecha de compra y con la fecha de ingreso en
+ * Lima. La transición sale de la máquina de estados (responsable: ADMIN).
+ */
+function resolveWarrantyStep(
+  from: OrderStatus,
+  purchase: WarrantyPurchaseInput,
+  receivedAt: Date,
+): WarrantyStep {
+  const intakeDate = toLimaPlainDate(receivedAt);
+  if (purchase.purchaseDate > intakeDate) {
+    return {
+      ok: false,
+      error: PURCHASE_AFTER_INTAKE,
+      fieldErrors: { purchaseDate: PURCHASE_AFTER_INTAKE },
+    };
+  }
+  const decision = decideWarrantyIntake({
+    purchaseDate: purchase.purchaseDate,
+    warrantyMonths: purchase.warrantyMonths,
+    intakeDate,
+    brandException: purchase.warrantyException,
+  });
+  const transition = resolveTransition(from, decision.action, "ADMIN");
+  if (!transition.ok) return { ok: false, error: WARRANTY_ALREADY_REGISTERED };
+  return {
+    ok: true,
+    warranty: {
+      purchaseReceipt: purchase.purchaseReceipt,
+      purchaseDate: plainDateToDbDate(purchase.purchaseDate),
+      warrantyMonths: purchase.warrantyMonths,
+      // La excepción solo tiene efecto (y se guarda) si la garantía venció.
+      warrantyException: !decision.isValid && purchase.warrantyException,
+    },
+    toStatus: transition.to,
+    detail: decision.detail,
+  };
+}
+
+function needsWarrantyPurchase(order: {
+  type: OrderType;
+  status: OrderStatus;
+}): boolean {
+  return order.type === "WARRANTY" && order.status === "INGRESADO_GARANTIA";
+}
+
+function warrantySummary(order: {
+  type: OrderType;
+  receivedAt: Date;
+  purchaseReceipt: string | null;
+  purchaseDate: Date | null;
+  warrantyMonths: number | null;
+  warrantyException: boolean;
+}): OrderDetail["warranty"] {
+  if (
+    order.type !== "WARRANTY" ||
+    !order.purchaseReceipt ||
+    !order.purchaseDate ||
+    !order.warrantyMonths
+  ) {
+    return null;
+  }
+  const purchaseDate = dbDateToPlainDate(order.purchaseDate);
+  const result = evaluateProductWarranty({
+    purchaseDate,
+    warrantyMonths: order.warrantyMonths,
+    intakeDate: toLimaPlainDate(order.receivedAt),
+    brandException: order.warrantyException,
+  });
+  return {
+    purchaseReceipt: order.purchaseReceipt,
+    purchaseDate: formatPlainDate(purchaseDate),
+    warrantyMonths: order.warrantyMonths,
+    expiresOn: formatPlainDate(result.expiresOn),
+    isValid: result.isValid,
+    exception: order.warrantyException,
+  };
+}
+
+/**
+ * Registra los datos de compra de una orden de garantía que ingresó sin ellos
+ * y aplica el paso según la vigencia (HU-16): administrador de su sucursal o
+ * ADMIN_GENERAL; DEMO nunca.
+ */
+export async function registerWarrantyPurchase(
+  user: SessionUser,
+  orderId: string,
+  purchase: WarrantyPurchaseInput,
+): Promise<ActionResult<{ status: OrderStatus }>> {
+  const order = await orderRepository.findOrderForUpdate(orderId);
+  if (!order) return fail(ORDER_NOT_FOUND);
+  const denied = checkOrderAdminMutation(user, order.branchId);
+  if (denied) return fail(denied);
+  if (!needsWarrantyPurchase(order)) return fail(WARRANTY_ALREADY_REGISTERED);
+
+  const step = resolveWarrantyStep(order.status, purchase, order.receivedAt);
+  if (!step.ok) return fail(step.error, step.fieldErrors);
+
+  const saved = await orderRepository.registerWarrantyPurchase({
+    orderId,
+    actorId: user.id,
+    warranty: step.warranty,
+    fromStatus: order.status,
+    toStatus: step.toStatus,
+    detail: step.detail,
+  });
+  if (!saved) return fail(ORDER_CHANGED);
+  return ok({ status: step.toStatus });
 }

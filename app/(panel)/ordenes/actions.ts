@@ -86,6 +86,10 @@ export async function createOrderAction(
     accessoriesOther: text(formData, "accessoriesOther"),
     physicalConditions: formData.getAll("physicalConditions"),
     physicalNotes: text(formData, "physicalNotes"),
+    purchaseReceipt: text(formData, "purchaseReceipt"),
+    purchaseDate: text(formData, "purchaseDate"),
+    warrantyMonths: text(formData, "warrantyMonths"),
+    warrantyException: formData.get("warrantyException") === "on",
   });
   if (!parsed.success) return failFromZod(parsed.error);
 

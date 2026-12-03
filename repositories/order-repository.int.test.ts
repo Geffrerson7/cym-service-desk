@@ -61,6 +61,9 @@ suite("order-repository (Postgres)", async () => {
       physicalConditions: [],
       physicalNotes: null,
       photoPublicIds: [],
+      receivedAt: new Date(),
+      warranty: null,
+      statusChange: null,
     };
   }
 
@@ -431,5 +434,86 @@ suite("order-repository (Postgres)", async () => {
         changes: { ...expected, brand: "Lenovo" },
       }),
     ).resolves.toBe(false);
+  });
+  it("registra una garantía con sus datos de compra y el paso automático en el historial (HU-16)", async () => {
+    const receivedAt = new Date("2026-12-02T15:00:00Z");
+    const order = await repo.createServiceOrder({
+      ...newOrder(randomDni()),
+      type: "WARRANTY",
+      status: "INGRESADO_GARANTIA",
+      receivedAt,
+      warranty: {
+        purchaseReceipt: "B001-123",
+        purchaseDate: new Date("2026-01-10T00:00:00Z"),
+        warrantyMonths: 12,
+        warrantyException: false,
+      },
+      statusChange: {
+        toStatus: "EVALUACION_GARANTIA",
+        detail: "Garantía vigente hasta el 10/01/2027.",
+      },
+    });
+    const saved = await prisma.serviceOrder.findUniqueOrThrow({
+      where: { id: order.id },
+      select: {
+        status: true,
+        receivedAt: true,
+        purchaseReceipt: true,
+        purchaseDate: true,
+        warrantyMonths: true,
+      },
+    });
+    expect(saved).toEqual({
+      status: "EVALUACION_GARANTIA",
+      receivedAt,
+      purchaseReceipt: "B001-123",
+      purchaseDate: new Date("2026-01-10T00:00:00Z"),
+      warrantyMonths: 12,
+    });
+    // Historial en orden: primero el registro, luego el paso automático.
+    const detail = await repo.findOrderDetail(order.id);
+    expect(detail?.events.map((event) => event.type)).toEqual([
+      "STATUS_CHANGED",
+      "CREATED",
+    ]);
+    expect(detail?.events[0]).toMatchObject({
+      fromStatus: "INGRESADO_GARANTIA",
+      toStatus: "EVALUACION_GARANTIA",
+    });
+  });
+
+  it("completa los datos de compra de una garantía solo en INGRESADO_GARANTIA (HU-16)", async () => {
+    const order = await repo.createServiceOrder({
+      ...newOrder(randomDni()),
+      type: "WARRANTY",
+      status: "INGRESADO_GARANTIA",
+    });
+    const registration = {
+      orderId: order.id,
+      actorId: ids.admin,
+      warranty: {
+        purchaseReceipt: "F001-77",
+        purchaseDate: new Date("2025-01-10T00:00:00Z"),
+        warrantyMonths: 6,
+        warrantyException: false,
+      },
+      fromStatus: "INGRESADO_GARANTIA" as const,
+      toStatus: "EN_DIAGNOSTICO" as const,
+      detail: "Garantía vencida el 10/07/2025: pasa a servicio técnico.",
+    };
+    await expect(repo.registerWarrantyPurchase(registration)).resolves.toBe(
+      true,
+    );
+    await expect(repo.registerWarrantyPurchase(registration)).resolves.toBe(
+      false,
+    );
+    const saved = await prisma.serviceOrder.findUniqueOrThrow({
+      where: { id: order.id },
+      select: { status: true, purchaseReceipt: true },
+    });
+    expect(saved).toEqual({
+      status: "EN_DIAGNOSTICO",
+      purchaseReceipt: "F001-77",
+    });
   });
 });
