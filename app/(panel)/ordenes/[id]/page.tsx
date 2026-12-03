@@ -29,6 +29,7 @@ import {
 import { backToListHref } from "../list-query";
 import { AssignTechnicianButton } from "./assign-technician-button";
 import { CopyLinkButton } from "./copy-link-button";
+import { DeliverOrderButton } from "./deliver-order-button";
 import { NoteForm } from "./note-form";
 import { OrderHistory } from "./order-history";
 import { PhotoGallery } from "./photo-gallery";
@@ -198,6 +199,35 @@ async function Detail({
               />
             ) : null}
           </Panel>
+
+          {order.deliveredAt ? (
+            <Panel title="Entrega">
+              <p className="text-fg">
+                Entregado el{" "}
+                <time dateTime={order.deliveredAt.toISOString()}>
+                  {formatLimaDateTime(order.deliveredAt)}
+                </time>
+              </p>
+            </Panel>
+          ) : order.permissions.showDeliver ? (
+            <Panel title="Entrega">
+              <p className="text-sm text-fg-muted">
+                El equipo está listo. Registra la entrega cuando el cliente lo
+                recoja.
+              </p>
+              <DeliverOrderButton
+                orderId={order.id}
+                orderNumber={order.number}
+                status={order.status}
+                accessories={describeAccessories(
+                  order.accessories,
+                  order.accessoriesOther,
+                )}
+                hasAccessories={order.accessories.length > 0}
+                disabled={!order.permissions.canDeliver}
+              />
+            </Panel>
+          ) : null}
 
           {order.trackingPath ? (
             <TrackingPanel trackingPath={order.trackingPath} />
