@@ -195,6 +195,7 @@ export function findOrderDetail(id: string) {
       accessoriesOther: true,
       physicalConditions: true,
       physicalNotes: true,
+      equipmentTypeId: true,
       deliveredAt: true,
       branch: {
         select: {
@@ -247,6 +248,25 @@ export function findOrderForUpdate(id: string) {
       branchId: true,
       technicianId: true,
       technician: { select: { name: true } },
+    },
+  });
+}
+
+/** Datos corregibles de la orden, con el nombre del tipo de equipo. */
+export function findOrderForEdit(id: string) {
+  return prisma.serviceOrder.findUnique({
+    where: { id },
+    select: {
+      id: true,
+      status: true,
+      branchId: true,
+      technicianId: true,
+      equipmentTypeId: true,
+      brand: true,
+      model: true,
+      serialNumber: true,
+      reportedFault: true,
+      equipmentType: { select: { name: true } },
     },
   });
 }
@@ -426,6 +446,52 @@ export function deliverOrder(data: {
         toStatus: data.toStatus,
         detail: "Equipo entregado al cliente.",
         createdAt: data.deliveredAt,
+      },
+    });
+    return true;
+  });
+}
+
+// ── Corrección de datos de la orden ─────────────────────────────
+
+export type OrderEditableFields = {
+  equipmentTypeId: string;
+  brand: string | null;
+  model: string | null;
+  serialNumber: string | null;
+  reportedFault: string;
+};
+
+/**
+ * Corrige los datos del equipo y la falla solo si la orden sigue activa y con
+ * los mismos valores que se leyeron (evita pisar otra corrección simultánea).
+ * El historial se escribe en la misma transacción. false si la orden cambió.
+ */
+export function updateOrderDetails(data: {
+  orderId: string;
+  actorId: string;
+  finalStatuses: readonly OrderStatus[];
+  expected: OrderEditableFields;
+  changes: OrderEditableFields;
+  detail: string;
+}): Promise<boolean> {
+  return prisma.$transaction(async (tx) => {
+    const { count } = await tx.serviceOrder.updateMany({
+      where: {
+        id: data.orderId,
+        status: { notIn: [...data.finalStatuses] },
+        ...data.expected,
+      },
+      data: data.changes,
+    });
+    if (count === 0) return false;
+
+    await tx.orderEvent.create({
+      data: {
+        orderId: data.orderId,
+        type: "DETAILS_UPDATED",
+        actorId: data.actorId,
+        detail: data.detail,
       },
     });
     return true;

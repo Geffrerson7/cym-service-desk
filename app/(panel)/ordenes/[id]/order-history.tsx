@@ -41,7 +41,7 @@ export function OrderHistory({ events }: { events: OrderDetail["events"] }) {
               className={
                 event.type === "NOTE_ADDED"
                   ? "rounded-lg bg-muted px-3 py-2 whitespace-pre-line text-fg"
-                  : "text-fg"
+                  : "whitespace-pre-line text-fg"
               }
             >
               {event.detail}

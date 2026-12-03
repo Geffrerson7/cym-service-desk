@@ -74,6 +74,7 @@ export const ORDER_EVENT_LABELS: Record<OrderEventType, string> = {
   TARIFF_ADJUSTED: "Ajuste de tarifa",
   PAYMENT_RECORDED: "Cobro registrado",
   DELIVERED: "Entrega",
+  DETAILS_UPDATED: "Datos corregidos",
 };
 
 /** Carga de un técnico: "Sin órdenes activas", "1 orden activa", "3 órdenes activas". */

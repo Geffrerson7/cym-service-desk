@@ -8,6 +8,7 @@ import {
   orderFiltersSchema,
   ACCESSORIES_NOT_CHECKED,
   orderDeliverySchema,
+  orderEditSchema,
   orderNoteSchema,
   orderStatusChangeSchema,
 } from "./order";
@@ -286,5 +287,37 @@ describe("orderDeliverySchema (HU-15)", () => {
         accessoriesChecked: true,
       }).success,
     ).toBe(true);
+  });
+});
+
+describe("orderEditSchema (corrección de datos)", () => {
+  const base = {
+    equipmentTypeId: "laptop",
+    brand: " HP ",
+    model: "",
+    serialNumber: "",
+    reportedFault: "Se reinicia sola.",
+    reason: "Error al registrar la marca.",
+  };
+
+  it("limpia los textos y guarda los opcionales vacíos como null", () => {
+    expect(orderEditSchema.parse(base)).toEqual({
+      ...base,
+      brand: "HP",
+      model: null,
+      serialNumber: null,
+    });
+  });
+
+  it("exige el motivo y la falla reportada", () => {
+    const result = orderEditSchema.safeParse({
+      ...base,
+      reason: "  ",
+      reportedFault: "",
+    });
+    expect(result.success).toBe(false);
+    const messages = result.error?.issues.map((issue) => issue.message);
+    expect(messages).toContain("Escribe el motivo de la corrección.");
+    expect(messages).toContain("Describe la falla reportada.");
   });
 });

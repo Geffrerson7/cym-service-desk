@@ -176,3 +176,20 @@ export const orderDeliverySchema = z.object({
   }),
   accessoriesChecked: z.literal(true, { error: ACCESSORIES_NOT_CHECKED }),
 });
+
+/**
+ * Corregir los datos del equipo y la falla de una orden activa (decisión del
+ * cliente posterior a docs/). Los accesorios, el estado físico, las fotos, el
+ * cliente y el tipo de atención no se corrigen aquí. El motivo es obligatorio
+ * y queda en el historial.
+ */
+export const orderEditSchema = z.object({
+  equipmentTypeId: orderFields.equipmentTypeId,
+  brand: orderFields.brand,
+  model: orderFields.model,
+  serialNumber: orderFields.serialNumber,
+  reportedFault: orderFields.reportedFault,
+  reason: requiredText("Escribe el motivo de la corrección.", 300),
+});
+
+export type OrderEditInput = z.infer<typeof orderEditSchema>;
