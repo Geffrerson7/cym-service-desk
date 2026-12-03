@@ -92,3 +92,11 @@ describe("isPlainDate", () => {
     expect(isPlainDate("28/02/2026")).toBe(false);
   });
 });
+
+describe("formatPlainDate", () => {
+  it("muestra la fecha calendario como dd/mm/aaaa", async () => {
+    const { formatPlainDate } = await import("@/lib/dates");
+    expect(formatPlainDate("2027-01-10")).toBe("10/01/2027");
+    expect(formatPlainDate("2026-12-31")).toBe("31/12/2026");
+  });
+});

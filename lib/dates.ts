@@ -123,3 +123,9 @@ export function formatLimaDateTime(instant: Date): string {
 export function formatLimaDate(instant: Date): string {
   return limaShortDateFormatter.format(instant);
 }
+
+/** Fecha calendario (AAAA-MM-DD) para mostrar: "10/01/2027". */
+export function formatPlainDate(date: PlainDate): string {
+  const { year, month, day } = parts(date);
+  return `${String(day).padStart(2, "0")}/${String(month).padStart(2, "0")}/${year}`;
+}
