@@ -47,6 +47,8 @@ export type RevertCleanup = {
   warrantyException?: false;
   warrantyCause?: null;
   warrantyCauseReason?: null;
+  staName?: null;
+  staSentAt?: null;
 };
 
 /**
@@ -54,7 +56,8 @@ export type RevertCleanup = {
  * registre de nuevo (el historial conserva todo):
  * - INGRESADO: el técnico (asignarlo pasó la orden a diagnóstico).
  * - INGRESADO_GARANTIA: los datos de compra y la excepción (HU-16).
- * - EVALUACION_GARANTIA: la causa de la falla (clasificación, HU-17).
+ * - EVALUACION_GARANTIA: la causa de la falla (clasificación, HU-17) y, si
+ *   se registró, el envío a la marca (HU-18).
  */
 export function revertCleanup(target: OrderStatus): {
   data: RevertCleanup;
@@ -79,8 +82,14 @@ export function revertCleanup(target: OrderStatus): {
       };
     case "EVALUACION_GARANTIA":
       return {
-        data: { warrantyCause: null, warrantyCauseReason: null },
-        effect: "Se borra la clasificación de la causa de la falla.",
+        data: {
+          warrantyCause: null,
+          warrantyCauseReason: null,
+          staName: null,
+          staSentAt: null,
+        },
+        effect:
+          "Se borran la clasificación de la causa de la falla y, si se registró, el envío a la marca.",
       };
     default:
       return { data: {}, effect: null };

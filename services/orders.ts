@@ -14,7 +14,10 @@ import type {
 } from "@/generated/prisma/enums";
 import { type ActionResult, fail, ok } from "@/lib/action-result";
 import { validateEvidencePhotos } from "@/lib/image-validation";
-import { WARRANTY_CAUSE_LABELS } from "@/lib/order-labels";
+import {
+  type StaShipmentState,
+  WARRANTY_CAUSE_LABELS,
+} from "@/lib/order-labels";
 import { generateTrackingToken, trackingPath } from "@/lib/order-number";
 import { PAGE_SIZE, type Paginated, paginate } from "@/lib/pagination";
 import { type DaySchedule, parseStoredSchedule } from "@/lib/schedule";
@@ -29,6 +32,7 @@ import type {
   OrderEditInput,
   OrderFilters,
   OrderStatusChangeInput,
+  StaShipmentInput,
   WarrantyPurchaseInput,
 } from "@/lib/schemas/order";
 import * as branchRepository from "@/repositories/branch-repository";
@@ -284,6 +288,8 @@ export type OrderListItem = {
   reportedFault: string;
   /** Reingreso por garantía de servicio aún activo (HU-12, criterio 3). */
   isPriority: boolean;
+  /** En ENVIADO_A_STA: "Por enviar" o "En la marca" (HU-18); si no, null. */
+  staShipment: StaShipmentState | null;
 };
 
 /**
@@ -328,6 +334,7 @@ export async function listOrders(
       reportedFault: order.reportedFault,
       // Una orden entregada o cerrada ya no se marca como prioridad.
       isPriority: order.isPriority && isActiveStatus(order.status),
+      staShipment: staShipmentState(order),
     })),
   };
 }
@@ -385,6 +392,16 @@ export type OrderDetail = {
     isValid: boolean;
     exception: boolean;
   } | null;
+  /**
+   * Envío a la marca (HU-18): en ENVIADO_A_STA o si ya se registró. Sin fecha
+   * = "Por enviar". `sentAt` (AAAA-MM-DD) precarga el formulario.
+   */
+  staShipment: {
+    state: StaShipmentState | null;
+    staName: string | null;
+    sentAt: string | null;
+    sentOn: string | null;
+  } | null;
   /** Causa de la falla que clasificó el técnico (HU-17); null si no hay. */
   warrantyCause: { label: string; reason: string | null } | null;
   /**
@@ -428,6 +445,9 @@ export type OrderDetail = {
     /** Deshacer el último cambio de estado: ADMIN_GENERAL; DEMO deshabilitado. */
     showRevert: boolean;
     canRevert: boolean;
+    /** Registrar o corregir el envío a la marca (HU-18): en ENVIADO_A_STA. */
+    showStaShipment: boolean;
+    canStaShipment: boolean;
   };
 };
 
@@ -495,6 +515,19 @@ export async function getOrderDetail(
           ? { to: revertTo, effect: revertCleanup(revertTo).effect }
           : null,
       warranty: warrantySummary(order),
+      staShipment:
+        order.status === "ENVIADO_A_STA" || order.staSentAt
+          ? {
+              state: staShipmentState(order),
+              staName: order.staName,
+              sentAt: order.staSentAt
+                ? dbDateToPlainDate(order.staSentAt)
+                : null,
+              sentOn: order.staSentAt
+                ? formatPlainDate(dbDateToPlainDate(order.staSentAt))
+                : null,
+            }
+          : null,
       warrantyCause: order.warrantyCause
         ? {
             label: WARRANTY_CAUSE_LABELS[order.warrantyCause],
@@ -542,6 +575,10 @@ export async function getOrderDetail(
         canWarrantyPurchase: needsWarrantyPurchase(order) && canMutate,
         showRevert: revertVisible,
         canRevert: revertVisible && user.role === "ADMIN_GENERAL",
+        showStaShipment:
+          order.status === "ENVIADO_A_STA" &&
+          (canMutate || user.role === "DEMO"),
+        canStaShipment: order.status === "ENVIADO_A_STA" && canMutate,
       },
     },
   };
@@ -1150,6 +1187,70 @@ export async function registerWarrantyPurchase(
   });
   if (!saved) return fail(ORDER_CHANGED);
   return ok({ status: step.toStatus });
+}
+
+// ── Envío al servicio técnico autorizado de la marca (HU-18) ───
+
+export const SHIPMENT_NOT_AT_STA =
+  "Solo se registra el envío de una orden en “Enviado a la marca”.";
+export const SHIPMENT_BEFORE_INTAKE =
+  "La fecha de envío no puede ser anterior a la fecha de ingreso.";
+
+/** "Por enviar" o "En la marca" mientras la orden está en ENVIADO_A_STA. */
+function staShipmentState(order: {
+  status: OrderStatus;
+  staSentAt: Date | null;
+}): StaShipmentState | null {
+  if (order.status !== "ENVIADO_A_STA") return null;
+  return order.staSentAt ? "SENT" : "PENDING";
+}
+
+/**
+ * Registra o corrige el envío del equipo al STA de la marca (HU-18, decisión
+ * A): el administrador de la sucursal de la orden o el ADMIN_GENERAL; DEMO
+ * nunca. La orden ya está en ENVIADO_A_STA (la dejó ahí el técnico al
+ * clasificar "Defecto de fábrica") y no cambia de estado: solo se guardan el
+ * STA y la fecha, que distinguen "Por enviar" de "En la marca". Cada registro
+ * o corrección queda en el historial como "Envío a la marca".
+ */
+export async function registerStaShipment(
+  user: SessionUser,
+  orderId: string,
+  input: StaShipmentInput,
+): Promise<ActionResult<null>> {
+  const order = await orderRepository.findOrderForShipment(orderId);
+  if (!order) return fail(ORDER_NOT_FOUND);
+  const denied = checkOrderAdminMutation(user, order.branchId);
+  if (denied) return fail(denied);
+  if (order.status !== "ENVIADO_A_STA") return fail(SHIPMENT_NOT_AT_STA);
+  if (input.staSentAt < toLimaPlainDate(order.receivedAt)) {
+    return fail(SHIPMENT_BEFORE_INTAKE, { staSentAt: SHIPMENT_BEFORE_INTAKE });
+  }
+
+  const previous = order.staSentAt
+    ? { staName: order.staName, sentAt: dbDateToPlainDate(order.staSentAt) }
+    : null;
+  if (
+    previous &&
+    previous.staName === input.staName &&
+    previous.sentAt === input.staSentAt
+  ) {
+    return fail(NOTHING_TO_UPDATE);
+  }
+
+  const sent = `${input.staName}, el ${formatPlainDate(input.staSentAt)}`;
+  const saved = await orderRepository.registerStaShipment({
+    orderId,
+    actorId: user.id,
+    expected: { staName: order.staName, staSentAt: order.staSentAt },
+    staName: input.staName,
+    staSentAt: plainDateToDbDate(input.staSentAt),
+    detail: previous
+      ? `Envío corregido: ${sent} (antes: ${previous.staName ?? "sin STA"}, el ${formatPlainDate(previous.sentAt)}).`
+      : `Enviado a ${sent}.`,
+  });
+  if (!saved) return fail(ORDER_CHANGED);
+  return ok(null);
 }
 
 // ── Deshacer el último cambio de estado (solo ADMIN_GENERAL) ───

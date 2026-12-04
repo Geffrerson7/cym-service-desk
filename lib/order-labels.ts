@@ -41,6 +41,14 @@ export const WARRANTY_CAUSE_LABELS: Record<WarrantyCause, string> = {
   FACTORY_DEFECT: "Defecto de fábrica",
 };
 
+/** Situación del envío a la marca en ENVIADO_A_STA (HU-18, decisión A). */
+export const STA_SHIPMENT_LABELS = {
+  PENDING: "Por enviar",
+  SENT: "En la marca",
+} as const;
+
+export type StaShipmentState = keyof typeof STA_SHIPMENT_LABELS;
+
 /** "Cargador, Mouse, Otros: funda" o "Sin accesorios" (HU-07, criterio 3). */
 export function describeAccessories(
   accessories: readonly Accessory[],

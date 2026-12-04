@@ -20,6 +20,18 @@ export function PencilIcon({ className }: IconProps) {
   );
 }
 
+/** Enviar a la marca (camión) */
+export function TruckIcon({ className }: IconProps) {
+  return (
+    <svg className={className} {...svgProps}>
+      <path d="M2 6h12v10H2Z" />
+      <path d="M14 9h4.5L22 12.5V16h-8" />
+      <circle cx="6.5" cy="17.5" r="1.75" />
+      <circle cx="17.5" cy="17.5" r="1.75" />
+    </svg>
+  );
+}
+
 /** Desactivar */
 export function BanIcon({ className }: IconProps) {
   return (

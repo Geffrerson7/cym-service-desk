@@ -79,6 +79,8 @@ describe("revertCleanup", () => {
     expect(revertCleanup("EVALUACION_GARANTIA").data).toEqual({
       warrantyCause: null,
       warrantyCauseReason: null,
+      staName: null,
+      staSentAt: null,
     });
     expect(revertCleanup("EN_DIAGNOSTICO")).toEqual({ data: {}, effect: null });
   });

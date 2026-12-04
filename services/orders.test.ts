@@ -19,6 +19,8 @@ const orderRepo = vi.hoisted(() => ({
   findOrderForEdit: vi.fn(),
   updateOrderDetails: vi.fn(),
   registerWarrantyPurchase: vi.fn(),
+  findOrderForShipment: vi.fn(),
+  registerStaShipment: vi.fn(),
   listStatusEvents: vi.fn(),
   revertOrderStatus: vi.fn(),
 }));
@@ -81,6 +83,9 @@ const {
   NOTHING_TO_REVERT,
   ONLY_GENERAL_ADMIN_REVERTS,
   REVERT_ON_FINISHED_ORDER,
+  registerStaShipment,
+  SHIPMENT_BEFORE_INTAKE,
+  SHIPMENT_NOT_AT_STA,
 } = await import("@/services/orders");
 
 const general: SessionUser = {
@@ -429,6 +434,46 @@ describe("listOrders (HU-08)", () => {
     expect(result?.items.map((item) => item.isPriority)).toEqual([true, false]);
     expect(result?.items[0]?.reportedFault).toBe("Vuelve a apagarse");
   });
+
+  it("en Enviado a la marca indica si está por enviar o ya en la marca (HU-18)", async () => {
+    const row = {
+      id: "o1",
+      number: "TRU-000001",
+      receivedAt: new Date("2026-12-01T15:00:00Z"),
+      type: "WARRANTY",
+      status: "ENVIADO_A_STA",
+      isPriority: false,
+      reportedFault: "No enciende",
+      staSentAt: null,
+      branch: { name: "Centro" },
+      customer: { name: "Rosa Quispe" },
+      equipmentType: { name: "Laptop" },
+      technician: null,
+    };
+    orderRepo.countOrders.mockResolvedValue(3);
+    orderRepo.listOrders.mockResolvedValue([
+      row,
+      { ...row, id: "o2", staSentAt: new Date("2026-12-03T00:00:00Z") },
+      {
+        ...row,
+        id: "o3",
+        status: "LISTO_ENTREGA_GARANTIA",
+        staSentAt: new Date("2026-12-03T00:00:00Z"),
+      },
+    ]);
+    const result = await listOrders(general, { shipment: "por-enviar" }, 1);
+    expect(result?.items.map((item) => item.staShipment)).toEqual([
+      "PENDING",
+      "SENT",
+      null,
+    ]);
+    expect(orderRepo.listOrders).toHaveBeenCalledWith(
+      {},
+      { shipment: "por-enviar" },
+      expect.anything(),
+      expect.anything(),
+    );
+  });
 });
 
 const storedOrder = {
@@ -447,6 +492,8 @@ const storedOrder = {
   warrantyException: false,
   warrantyCause: null,
   warrantyCauseReason: null,
+  staName: null,
+  staSentAt: null,
   brand: null,
   model: null,
   serialNumber: null,
@@ -521,6 +568,8 @@ describe("getOrderDetail (HU-09)", () => {
       canWarrantyPurchase: false,
       showRevert: false,
       canRevert: false,
+      showStaShipment: false,
+      canStaShipment: false,
     });
   });
 
@@ -618,6 +667,8 @@ describe("getOrderDetail (HU-09)", () => {
       canWarrantyPurchase: false,
       showRevert: false,
       canRevert: false,
+      showStaShipment: false,
+      canStaShipment: false,
     });
 
     orderRepo.findOrderDetail.mockResolvedValue({
@@ -1855,5 +1906,200 @@ describe("revertOrderStatus (deshacer el último cambio, solo ADMIN_GENERAL)", (
     if (branch.status !== "ok") throw new Error("se esperaba ok");
     expect(branch.order.revert).toBeNull();
     expect(branch.order.permissions.showRevert).toBe(false);
+  });
+});
+
+describe("registerStaShipment (HU-18)", () => {
+  const stored = {
+    id: "o1",
+    status: "ENVIADO_A_STA",
+    receivedAt: new Date("2026-12-02T15:00:00Z"),
+    branchId: "b1",
+    staName: null,
+    staSentAt: null,
+  };
+  const shipment = { staName: "Servitec Lima", staSentAt: "2026-12-03" };
+
+  beforeEach(() => {
+    orderRepo.findOrderForShipment.mockResolvedValue(stored);
+    orderRepo.registerStaShipment.mockResolvedValue(true);
+  });
+
+  it("registra el STA y la fecha sin cambiar el estado, con historial", async () => {
+    await expect(
+      registerStaShipment(branchAdmin, "o1", shipment),
+    ).resolves.toEqual({ ok: true, data: null });
+    expect(orderRepo.registerStaShipment).toHaveBeenCalledWith({
+      orderId: "o1",
+      actorId: "recepcion",
+      expected: { staName: null, staSentAt: null },
+      staName: "Servitec Lima",
+      staSentAt: new Date("2026-12-03T00:00:00Z"),
+      detail: "Enviado a Servitec Lima, el 03/12/2026.",
+    });
+  });
+
+  it("corrige un envío ya registrado y deja el dato anterior en el historial", async () => {
+    const sentAt = new Date("2026-12-03T00:00:00Z");
+    orderRepo.findOrderForShipment.mockResolvedValue({
+      ...stored,
+      staName: "Servitec",
+      staSentAt: sentAt,
+    });
+    await expect(
+      registerStaShipment(general, "o1", {
+        staName: "Servitec Lima",
+        staSentAt: "2026-12-04",
+      }),
+    ).resolves.toEqual({ ok: true, data: null });
+    expect(orderRepo.registerStaShipment).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expected: { staName: "Servitec", staSentAt: sentAt },
+        detail:
+          "Envío corregido: Servitec Lima, el 04/12/2026 (antes: Servitec, el 03/12/2026).",
+      }),
+    );
+  });
+
+  it("sin cambios no guarda nada", async () => {
+    orderRepo.findOrderForShipment.mockResolvedValue({
+      ...stored,
+      staName: "Servitec Lima",
+      staSentAt: new Date("2026-12-03T00:00:00Z"),
+    });
+    await expect(
+      registerStaShipment(branchAdmin, "o1", shipment),
+    ).resolves.toEqual({ ok: false, error: NOTHING_TO_UPDATE });
+    expect(orderRepo.registerStaShipment).not.toHaveBeenCalled();
+  });
+
+  it("la fecha de envío no puede ser anterior al ingreso en Lima", async () => {
+    // Ingresó el 02/12 a las 23:30 en Lima (ya 03/12 en UTC).
+    orderRepo.findOrderForShipment.mockResolvedValue({
+      ...stored,
+      receivedAt: new Date("2026-12-03T04:30:00Z"),
+    });
+    await expect(
+      registerStaShipment(branchAdmin, "o1", {
+        ...shipment,
+        staSentAt: "2026-12-01",
+      }),
+    ).resolves.toEqual({
+      ok: false,
+      error: SHIPMENT_BEFORE_INTAKE,
+      fieldErrors: { staSentAt: SHIPMENT_BEFORE_INTAKE },
+    });
+    // El mismo día del ingreso en Lima sí se permite.
+    await expect(
+      registerStaShipment(branchAdmin, "o1", {
+        ...shipment,
+        staSentAt: "2026-12-02",
+      }),
+    ).resolves.toEqual({ ok: true, data: null });
+  });
+
+  it("solo en Enviado a la marca", async () => {
+    orderRepo.findOrderForShipment.mockResolvedValue({
+      ...stored,
+      status: "LISTO_ENTREGA_GARANTIA",
+    });
+    await expect(
+      registerStaShipment(branchAdmin, "o1", shipment),
+    ).resolves.toEqual({ ok: false, error: SHIPMENT_NOT_AT_STA });
+  });
+
+  it("demo, técnico y administrador de otra sucursal no pueden", async () => {
+    await expect(registerStaShipment(demo, "o1", shipment)).resolves.toEqual({
+      ok: false,
+      error: DEMO_READ_ONLY,
+    });
+    await expect(
+      registerStaShipment(technician, "o1", shipment),
+    ).resolves.toEqual({ ok: false, error: FORBIDDEN });
+    await expect(
+      registerStaShipment({ ...branchAdmin, branchId: "b9" }, "o1", shipment),
+    ).resolves.toEqual({ ok: false, error: FORBIDDEN });
+    expect(orderRepo.registerStaShipment).not.toHaveBeenCalled();
+  });
+
+  it("si otra persona cambió la orden mientras tanto, se rechaza", async () => {
+    orderRepo.registerStaShipment.mockResolvedValue(false);
+    await expect(
+      registerStaShipment(branchAdmin, "o1", shipment),
+    ).resolves.toEqual({ ok: false, error: ORDER_CHANGED });
+  });
+
+  it("orden inexistente", async () => {
+    orderRepo.findOrderForShipment.mockResolvedValue(null);
+    await expect(
+      registerStaShipment(general, "x", shipment),
+    ).resolves.toMatchObject({ ok: false });
+  });
+});
+
+describe("getOrderDetail: envío a la marca (HU-18)", () => {
+  it("por enviar: el administrador puede registrarlo; el técnico solo lo ve", async () => {
+    orderRepo.findOrderDetail.mockResolvedValue({
+      ...storedOrder,
+      type: "WARRANTY",
+      status: "ENVIADO_A_STA",
+      technicianId: "t1",
+    });
+    const admin = await getOrderDetail(branchAdmin, "o1");
+    if (admin.status !== "ok") throw new Error("se esperaba ok");
+    expect(admin.order.staShipment).toEqual({
+      state: "PENDING",
+      staName: null,
+      sentAt: null,
+      sentOn: null,
+    });
+    expect(admin.order.permissions.showStaShipment).toBe(true);
+    expect(admin.order.permissions.canStaShipment).toBe(true);
+
+    const tech = await getOrderDetail(technician, "o1");
+    if (tech.status !== "ok") throw new Error("se esperaba ok");
+    expect(tech.order.staShipment?.state).toBe("PENDING");
+    expect(tech.order.permissions.showStaShipment).toBe(false);
+
+    const demoView = await getOrderDetail(demo, "o1");
+    if (demoView.status !== "ok") throw new Error("se esperaba ok");
+    expect(demoView.order.permissions.showStaShipment).toBe(true);
+    expect(demoView.order.permissions.canStaShipment).toBe(false);
+  });
+
+  it("en la marca muestra el STA y la fecha; después de la respuesta queda sin estado ni botón", async () => {
+    const sent = {
+      ...storedOrder,
+      type: "WARRANTY",
+      status: "ENVIADO_A_STA",
+      staName: "Servitec Lima",
+      staSentAt: new Date("2026-12-03T00:00:00Z"),
+    };
+    orderRepo.findOrderDetail.mockResolvedValue(sent);
+    const inBrand = await getOrderDetail(general, "o1");
+    if (inBrand.status !== "ok") throw new Error("se esperaba ok");
+    expect(inBrand.order.staShipment).toEqual({
+      state: "SENT",
+      staName: "Servitec Lima",
+      sentAt: "2026-12-03",
+      sentOn: "03/12/2026",
+    });
+
+    orderRepo.findOrderDetail.mockResolvedValue({
+      ...sent,
+      status: "LISTO_ENTREGA_GARANTIA",
+    });
+    const returned = await getOrderDetail(general, "o1");
+    if (returned.status !== "ok") throw new Error("se esperaba ok");
+    expect(returned.order.staShipment?.state).toBeNull();
+    expect(returned.order.staShipment?.staName).toBe("Servitec Lima");
+    expect(returned.order.permissions.showStaShipment).toBe(false);
+  });
+
+  it("sin envío y fuera de Enviado a la marca no hay panel", async () => {
+    orderRepo.findOrderDetail.mockResolvedValue(storedOrder);
+    const result = await getOrderDetail(general, "o1");
+    if (result.status !== "ok") throw new Error("se esperaba ok");
+    expect(result.order.staShipment).toBeNull();
   });
 });
