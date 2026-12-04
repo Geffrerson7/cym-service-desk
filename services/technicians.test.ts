@@ -5,11 +5,13 @@ import type { SessionUser } from "@/services/auth";
 const staffRepo = vi.hoisted(() => ({
   countActiveTechnicians: vi.fn(),
   listTechnicianWorkload: vi.fn(),
-  findTechnicianWithActiveOrders: vi.fn(),
+  findTechnicianWithActiveCount: vi.fn(),
+  listTechnicianActiveOrders: vi.fn(),
+  countTechnicianActiveOrders: vi.fn(),
 }));
 vi.mock("@/repositories/staff-repository", () => staffRepo);
 
-const { getTechnicianWorkload, listTechnicianWorkload } =
+const { getTechnicianWorkload, listTechnicianOrders, listTechnicianWorkload } =
   await import("@/services/technicians");
 const { FINAL_STATUS_LIST } = await import("@/services/order-state-machine");
 
@@ -97,49 +99,113 @@ describe("getTechnicianWorkload (HU-11, criterio 2)", () => {
     isActive: true,
     branchId: "b1",
     branch: { name: "Trujillo Centro" },
-    assignedOrders: [
-      {
-        id: "o1",
-        number: "TRU-000001",
-        status: "EN_DIAGNOSTICO",
-        receivedAt: new Date("2026-12-01T15:00:00Z"),
-        isPriority: false,
-        equipmentType: { name: "Laptop" },
-        brand: "Lenovo",
-        model: null,
-      },
-    ],
+    activeOrders: 1,
   };
+  const storedOrders = [
+    {
+      id: "o1",
+      number: "TRU-000001",
+      status: "EN_DIAGNOSTICO",
+      receivedAt: new Date("2026-12-01T15:00:00Z"),
+      isPriority: false,
+      equipmentType: { name: "Laptop" },
+      brand: "Lenovo",
+      model: null,
+    },
+  ];
 
   beforeEach(() => {
-    staffRepo.findTechnicianWithActiveOrders.mockResolvedValue(stored);
+    staffRepo.findTechnicianWithActiveCount.mockResolvedValue(stored);
+    staffRepo.listTechnicianActiveOrders.mockResolvedValue(storedOrders);
   });
 
-  it("muestra sus órdenes activas con número, equipo y estado", async () => {
-    const result = await getTechnicianWorkload(branchAdmin, "t1");
-    expect(staffRepo.findTechnicianWithActiveOrders).toHaveBeenCalledWith(
-      "t1",
-      FINAL_STATUS_LIST,
-    );
-    expect(result).toEqual({
+  it("muestra el técnico con el total de sus órdenes activas", async () => {
+    await expect(getTechnicianWorkload(branchAdmin, "t1")).resolves.toEqual({
       status: "ok",
       technician: {
         id: "t1",
         name: "Luis Técnico",
         branchName: "Trujillo Centro",
         isActive: true,
-        orders: [
-          {
-            id: "o1",
-            number: "TRU-000001",
-            status: "EN_DIAGNOSTICO",
-            receivedAt: new Date("2026-12-01T15:00:00Z"),
-            isPriority: false,
-            equipment: "Laptop · Lenovo",
-          },
-        ],
+        activeOrders: 1,
       },
     });
+    expect(staffRepo.findTechnicianWithActiveCount).toHaveBeenCalledWith(
+      "t1",
+      FINAL_STATUS_LIST,
+    );
+  });
+
+  it("lista sus órdenes activas con número, equipo y estado", async () => {
+    staffRepo.countTechnicianActiveOrders.mockResolvedValue(1);
+    const result = await listTechnicianOrders(branchAdmin, "t1", {}, 1);
+    expect(result).toEqual({
+      pagination: expect.objectContaining({ page: 1, total: 1 }),
+      items: [
+        {
+          id: "o1",
+          number: "TRU-000001",
+          status: "EN_DIAGNOSTICO",
+          receivedAt: new Date("2026-12-01T15:00:00Z"),
+          isPriority: false,
+          equipment: "Laptop · Lenovo",
+        },
+      ],
+    });
+  });
+
+  it("pagina de 10 en 10 y una página inexistente muestra la última", async () => {
+    staffRepo.countTechnicianActiveOrders.mockResolvedValue(23);
+    const result = await listTechnicianOrders(branchAdmin, "t1", {}, 9);
+    expect(staffRepo.listTechnicianActiveOrders).toHaveBeenCalledWith(
+      "t1",
+      FINAL_STATUS_LIST,
+      { status: undefined, receivedFrom: undefined, receivedBefore: undefined },
+      { skip: 20, take: 10 },
+    );
+    expect(result?.pagination).toMatchObject({
+      page: 3,
+      totalPages: 3,
+      from: 21,
+      to: 23,
+    });
+  });
+
+  it("filtra por estado y por días de ingreso en Lima, ambos incluidos", async () => {
+    staffRepo.countTechnicianActiveOrders.mockResolvedValue(1);
+    await listTechnicianOrders(
+      branchAdmin,
+      "t1",
+      { status: "EN_REPARACION", from: "2026-12-01", to: "2026-12-03" },
+      1,
+    );
+    const query = {
+      status: "EN_REPARACION",
+      // 01/12 00:00 en Lima = 05:00 UTC; "hasta" el 03/12 incluye todo ese día.
+      receivedFrom: new Date("2026-12-01T05:00:00Z"),
+      receivedBefore: new Date("2026-12-04T05:00:00Z"),
+    };
+    expect(staffRepo.countTechnicianActiveOrders).toHaveBeenCalledWith(
+      "t1",
+      FINAL_STATUS_LIST,
+      query,
+    );
+    expect(staffRepo.listTechnicianActiveOrders).toHaveBeenCalledWith(
+      "t1",
+      FINAL_STATUS_LIST,
+      query,
+      { skip: 0, take: 10 },
+    );
+  });
+
+  it("sin acceso no consulta las órdenes", async () => {
+    await expect(
+      listTechnicianOrders({ ...branchAdmin, branchId: "b2" }, "t1", {}, 1),
+    ).resolves.toBeNull();
+    await expect(
+      listTechnicianOrders(technicianUser, "t1", {}, 1),
+    ).resolves.toBeNull();
+    expect(staffRepo.listTechnicianActiveOrders).not.toHaveBeenCalled();
   });
 
   it("el administrador de otra sucursal no tiene acceso", async () => {
@@ -163,11 +229,11 @@ describe("getTechnicianWorkload (HU-11, criterio 2)", () => {
   });
 
   it("una cuenta inexistente o que no es técnico: not_found", async () => {
-    staffRepo.findTechnicianWithActiveOrders.mockResolvedValue(null);
+    staffRepo.findTechnicianWithActiveCount.mockResolvedValue(null);
     await expect(getTechnicianWorkload(general, "x")).resolves.toEqual({
       status: "not_found",
     });
-    staffRepo.findTechnicianWithActiveOrders.mockResolvedValue({
+    staffRepo.findTechnicianWithActiveCount.mockResolvedValue({
       ...stored,
       role: "ADMIN_SUCURSAL",
     });

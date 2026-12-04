@@ -100,3 +100,16 @@ describe("formatPlainDate", () => {
     expect(formatPlainDate("2026-12-31")).toBe("31/12/2026");
   });
 });
+
+describe("startOfLimaDay", () => {
+  it("el día en Lima empieza a las 05:00 UTC (UTC−5 sin horario de verano)", async () => {
+    const { startOfLimaDay } = await import("@/lib/dates");
+    expect(startOfLimaDay("2026-12-01")).toEqual(
+      new Date("2026-12-01T05:00:00Z"),
+    );
+    // 23:30 del 30/11 en Lima todavía es antes del 01/12.
+    expect(
+      new Date("2026-12-01T04:30:00Z") < startOfLimaDay("2026-12-01"),
+    ).toBe(true);
+  });
+});

@@ -129,3 +129,11 @@ export function formatPlainDate(date: PlainDate): string {
   const { year, month, day } = parts(date);
   return `${String(day).padStart(2, "0")}/${String(month).padStart(2, "0")}/${year}`;
 }
+
+/**
+ * Instante en que empieza un día calendario en Lima (00:00, UTC−5). Perú no
+ * usa horario de verano, así que el desfase es fijo. Para filtrar `receivedAt`.
+ */
+export function startOfLimaDay(date: PlainDate): Date {
+  return new Date(toUtcMs(date) + 5 * 60 * 60 * 1000);
+}
