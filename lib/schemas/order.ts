@@ -285,3 +285,14 @@ export const orderEditSchema = z.object({
 });
 
 export type OrderEditInput = z.infer<typeof orderEditSchema>;
+
+/**
+ * Deshacer el último cambio de estado (solo ADMIN_GENERAL, decisión del
+ * cliente posterior a docs/). `expectedStatus` es el estado que veía.
+ */
+export const orderRevertSchema = z.object({
+  expectedStatus: z.enum(OrderStatus, {
+    error: "Recarga la página e inténtalo de nuevo.",
+  }),
+  reason: requiredText("Escribe el motivo del retroceso.", 300),
+});

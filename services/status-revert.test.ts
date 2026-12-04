@@ -1,0 +1,84 @@
+import { describe, expect, it } from "vitest";
+
+import { previousStatus, revertCleanup } from "@/services/status-revert";
+
+describe("previousStatus (deshacer el último cambio de estado)", () => {
+  it("vuelve al estado inmediatamente anterior", () => {
+    expect(
+      previousStatus(
+        [
+          { type: "CREATED", toStatus: "INGRESADO" },
+          { type: "TECHNICIAN_ASSIGNED", toStatus: null },
+          { type: "STATUS_CHANGED", toStatus: "EN_DIAGNOSTICO" },
+          { type: "NOTE_ADDED", toStatus: null },
+          { type: "STATUS_CHANGED", toStatus: "EN_REPARACION" },
+        ],
+        "EN_REPARACION",
+      ),
+    ).toBe("EN_DIAGNOSTICO");
+  });
+
+  it("se puede repetir: cada retroceso quita el último cambio", () => {
+    const events = [
+      { type: "CREATED", toStatus: "INGRESADO" },
+      { type: "STATUS_CHANGED", toStatus: "EN_DIAGNOSTICO" },
+      { type: "STATUS_CHANGED", toStatus: "EN_REPARACION" },
+      { type: "STATUS_REVERTED", toStatus: "EN_DIAGNOSTICO" },
+    ] as const;
+    expect(previousStatus(events, "EN_DIAGNOSTICO")).toBe("INGRESADO");
+  });
+
+  it("después de retroceder y volver a avanzar, deshace el avance nuevo", () => {
+    const events = [
+      { type: "CREATED", toStatus: "INGRESADO" },
+      { type: "STATUS_CHANGED", toStatus: "EN_DIAGNOSTICO" },
+      { type: "STATUS_CHANGED", toStatus: "LISTO_PARA_ENTREGA" },
+      { type: "STATUS_REVERTED", toStatus: "EN_DIAGNOSTICO" },
+      { type: "STATUS_CHANGED", toStatus: "EN_REPARACION" },
+    ] as const;
+    expect(previousStatus(events, "EN_REPARACION")).toBe("EN_DIAGNOSTICO");
+  });
+
+  it("incluye el paso automático de la garantía al registrarla", () => {
+    expect(
+      previousStatus(
+        [
+          { type: "CREATED", toStatus: "INGRESADO_GARANTIA" },
+          { type: "STATUS_CHANGED", toStatus: "EVALUACION_GARANTIA" },
+        ],
+        "EVALUACION_GARANTIA",
+      ),
+    ).toBe("INGRESADO_GARANTIA");
+  });
+
+  it("sin cambios o con un historial que no coincide, no hay nada que deshacer", () => {
+    expect(
+      previousStatus([{ type: "CREATED", toStatus: "INGRESADO" }], "INGRESADO"),
+    ).toBeNull();
+    expect(
+      previousStatus(
+        [
+          { type: "CREATED", toStatus: "INGRESADO" },
+          { type: "STATUS_CHANGED", toStatus: "EN_DIAGNOSTICO" },
+        ],
+        "EN_REPARACION",
+      ),
+    ).toBeNull();
+  });
+});
+
+describe("revertCleanup", () => {
+  it("limpia los datos del paso que se deshace según el estado al que vuelve", () => {
+    expect(revertCleanup("INGRESADO").data).toEqual({ technicianId: null });
+    expect(revertCleanup("INGRESADO_GARANTIA").data).toEqual({
+      purchaseReceipt: null,
+      purchaseDate: null,
+      warrantyMonths: null,
+      warrantyException: false,
+    });
+    expect(revertCleanup("EVALUACION_GARANTIA").data).toEqual({
+      warrantyCause: null,
+    });
+    expect(revertCleanup("EN_DIAGNOSTICO")).toEqual({ data: {}, effect: null });
+  });
+});

@@ -35,6 +35,7 @@ import { EditOrderButton } from "./edit-order-button";
 import { NoteForm } from "./note-form";
 import { OrderHistory } from "./order-history";
 import { PhotoGallery } from "./photo-gallery";
+import { RevertStatusButton } from "./revert-status-button";
 import { WarrantyPurchaseButton } from "./warranty-purchase-button";
 
 export const metadata: Metadata = { title: "Detalle de la orden" };
@@ -105,14 +106,26 @@ async function Detail({
             Registrada por {order.createdByName}
           </p>
         </div>
-        {order.trackingPath ? (
-          <Link
-            href={`/ordenes/${order.id}/imprimir`}
-            className={buttonClassName("secondary")}
-          >
-            Imprimir
-          </Link>
-        ) : null}
+        <div className="flex flex-wrap gap-2">
+          {order.revert ? (
+            <RevertStatusButton
+              orderId={order.id}
+              orderNumber={order.number}
+              current={order.status}
+              target={order.revert.to}
+              effect={order.revert.effect}
+              disabled={!order.permissions.canRevert}
+            />
+          ) : null}
+          {order.trackingPath ? (
+            <Link
+              href={`/ordenes/${order.id}/imprimir`}
+              className={buttonClassName("secondary")}
+            >
+              Imprimir
+            </Link>
+          ) : null}
+        </div>
       </header>
 
       <div className="grid gap-6 lg:grid-cols-[2fr_1fr]">

@@ -19,6 +19,8 @@ const orderRepo = vi.hoisted(() => ({
   findOrderForEdit: vi.fn(),
   updateOrderDetails: vi.fn(),
   registerWarrantyPurchase: vi.fn(),
+  listStatusEvents: vi.fn(),
+  revertOrderStatus: vi.fn(),
 }));
 const branchRepo = vi.hoisted(() => ({
   findBranchById: vi.fn(),
@@ -75,6 +77,10 @@ const {
   registerWarrantyPurchase,
   PURCHASE_AFTER_INTAKE,
   WARRANTY_ALREADY_REGISTERED,
+  revertOrderStatus,
+  NOTHING_TO_REVERT,
+  ONLY_GENERAL_ADMIN_REVERTS,
+  REVERT_ON_FINISHED_ORDER,
 } = await import("@/services/orders");
 
 const general: SessionUser = {
@@ -511,6 +517,8 @@ describe("getOrderDetail (HU-09)", () => {
       canEdit: true,
       showWarrantyPurchase: false,
       canWarrantyPurchase: false,
+      showRevert: false,
+      canRevert: false,
     });
   });
 
@@ -552,6 +560,8 @@ describe("getOrderDetail (HU-09)", () => {
       canEdit: false,
       showWarrantyPurchase: false,
       canWarrantyPurchase: false,
+      showRevert: false,
+      canRevert: false,
     });
 
     orderRepo.findOrderDetail.mockResolvedValue({
@@ -1650,5 +1660,144 @@ describe("registerWarrantyPurchase (HU-16, órdenes que ingresaron sin datos)", 
       exception: false,
     });
     expect(expired.order.permissions.showWarrantyPurchase).toBe(false);
+  });
+});
+
+describe("revertOrderStatus (deshacer el último cambio, solo ADMIN_GENERAL)", () => {
+  const stored = {
+    id: "o1",
+    number: "TRU-000001",
+    type: "SERVICE",
+    status: "EN_DIAGNOSTICO",
+    receivedAt: new Date("2026-12-01T15:00:00Z"),
+    branchId: "b1",
+    technicianId: "t1",
+    technician: { name: "Luis Técnico" },
+  };
+  const history = [
+    { type: "CREATED", toStatus: "INGRESADO" },
+    { type: "STATUS_CHANGED", toStatus: "EN_DIAGNOSTICO" },
+  ];
+  const input = {
+    expectedStatus: "EN_DIAGNOSTICO" as const,
+    reason: "Se asignó al técnico equivocado.",
+  };
+
+  beforeEach(() => {
+    orderRepo.findOrderForUpdate.mockResolvedValue(stored);
+    orderRepo.listStatusEvents.mockResolvedValue(history);
+    orderRepo.revertOrderStatus.mockResolvedValue(true);
+  });
+
+  it("vuelve al estado anterior, limpia lo que guardó ese paso y registra el motivo", async () => {
+    await expect(revertOrderStatus(general, "o1", input)).resolves.toEqual({
+      ok: true,
+      data: { status: "INGRESADO" },
+    });
+    expect(orderRepo.revertOrderStatus).toHaveBeenCalledWith({
+      orderId: "o1",
+      actorId: "admin",
+      fromStatus: "EN_DIAGNOSTICO",
+      toStatus: "INGRESADO",
+      cleanup: { technicianId: null },
+      detail:
+        "Motivo: Se asignó al técnico equivocado.\nSe quita el técnico asignado.",
+    });
+  });
+
+  it("solo el ADMIN_GENERAL; DEMO, administrador de sucursal y técnico no", async () => {
+    await expect(revertOrderStatus(demo, "o1", input)).resolves.toEqual({
+      ok: false,
+      error: DEMO_READ_ONLY,
+    });
+    for (const user of [branchAdmin, technician]) {
+      await expect(revertOrderStatus(user, "o1", input)).resolves.toEqual({
+        ok: false,
+        error: ONLY_GENERAL_ADMIN_REVERTS,
+      });
+    }
+    expect(orderRepo.revertOrderStatus).not.toHaveBeenCalled();
+  });
+
+  it("no en órdenes entregadas o cerradas", async () => {
+    for (const status of ["ENTREGADO", "CERRADO_NOTA_CREDITO"]) {
+      orderRepo.findOrderForUpdate.mockResolvedValue({ ...stored, status });
+      await expect(
+        revertOrderStatus(general, "o1", {
+          ...input,
+          expectedStatus: status as OrderStatus,
+        }),
+      ).resolves.toEqual({ ok: false, error: REVERT_ON_FINISHED_ORDER });
+    }
+  });
+
+  it("sin cambio que deshacer o si la orden cambió mientras tanto", async () => {
+    orderRepo.listStatusEvents.mockResolvedValue([history[0]]);
+    orderRepo.findOrderForUpdate.mockResolvedValue({
+      ...stored,
+      status: "INGRESADO",
+    });
+    await expect(
+      revertOrderStatus(general, "o1", {
+        ...input,
+        expectedStatus: "INGRESADO",
+      }),
+    ).resolves.toEqual({ ok: false, error: NOTHING_TO_REVERT });
+
+    orderRepo.findOrderForUpdate.mockResolvedValue(stored);
+    orderRepo.listStatusEvents.mockResolvedValue(history);
+    await expect(
+      revertOrderStatus(general, "o1", {
+        ...input,
+        expectedStatus: "EN_REPARACION",
+      }),
+    ).resolves.toEqual({ ok: false, error: ORDER_CHANGED });
+
+    orderRepo.revertOrderStatus.mockResolvedValue(false);
+    await expect(revertOrderStatus(general, "o1", input)).resolves.toEqual({
+      ok: false,
+      error: ORDER_CHANGED,
+    });
+  });
+
+  it("el detalle ofrece deshacer al ADMIN_GENERAL; a DEMO deshabilitado; a nadie más", async () => {
+    orderRepo.findOrderDetail.mockResolvedValue({
+      ...storedOrder,
+      status: "EVALUACION_GARANTIA",
+      type: "WARRANTY",
+      events: [
+        { type: "STATUS_CHANGED", toStatus: "EVALUACION_GARANTIA" },
+        { type: "CREATED", toStatus: "INGRESADO_GARANTIA" },
+      ].map((event, index) => ({
+        id: `e${index}`,
+        detail: null,
+        fromStatus: null,
+        createdAt: new Date("2026-12-01T15:00:00Z"),
+        actor: { name: "Dueño" },
+        ...event,
+      })),
+    });
+    const admin = await getOrderDetail(general, "o1");
+    if (admin.status !== "ok") throw new Error("se esperaba ok");
+    expect(admin.order.revert).toEqual({
+      to: "INGRESADO_GARANTIA",
+      effect: "Se borran los datos de compra de la garantía.",
+    });
+    expect(admin.order.permissions).toMatchObject({
+      showRevert: true,
+      canRevert: true,
+    });
+
+    const demoView = await getOrderDetail(demo, "o1");
+    if (demoView.status !== "ok") throw new Error("se esperaba ok");
+    expect(demoView.order.permissions).toMatchObject({
+      showRevert: true,
+      canRevert: false,
+    });
+
+    const branch = await getOrderDetail(branchAdmin, "o1");
+    if (branch.status !== "ok") throw new Error("se esperaba ok");
+    expect(branch.order.revert).toBeNull();
+    expect(branch.order.permissions.showRevert).toBe(false);
   });
 });

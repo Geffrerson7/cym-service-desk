@@ -141,6 +141,8 @@ enum OrderEventType {
   PAYMENT_RECORDED
   /// Corrección de los datos del equipo o de la falla (con motivo y valores anterior y nuevo).
   DETAILS_UPDATED
+  /// El ADMIN_GENERAL deshizo el último cambio de estado (con motivo).
+  STATUS_REVERTED
   DELIVERED
 }
 

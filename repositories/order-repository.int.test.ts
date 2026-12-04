@@ -516,4 +516,47 @@ suite("order-repository (Postgres)", async () => {
       purchaseReceipt: "F001-77",
     });
   });
+  it("deshace el último cambio, limpia el técnico y lo registra (solo si no cambió)", async () => {
+    const order = await repo.createServiceOrder(newOrder(randomDni()));
+    await repo.assignTechnician({
+      orderId: order.id,
+      actorId: ids.admin,
+      expected: { status: "INGRESADO", technicianId: null },
+      technicianId: ids.technician,
+      toStatus: "EN_DIAGNOSTICO",
+      detail: "Técnico asignado: Técnico Prueba.",
+      statusDetail: "Cambio automático al asignar el técnico.",
+    });
+    const events = await repo.listStatusEvents(order.id);
+    expect(events.map((event) => event.type)).toEqual([
+      "CREATED",
+      "STATUS_CHANGED",
+    ]);
+
+    const revert = {
+      orderId: order.id,
+      actorId: ids.admin,
+      fromStatus: "EN_DIAGNOSTICO" as const,
+      toStatus: "INGRESADO" as const,
+      cleanup: { technicianId: null },
+      detail: "Motivo: prueba",
+    };
+    await expect(repo.revertOrderStatus(revert)).resolves.toBe(true);
+    await expect(repo.revertOrderStatus(revert)).resolves.toBe(false);
+
+    const saved = await prisma.serviceOrder.findUniqueOrThrow({
+      where: { id: order.id },
+      select: { status: true, technicianId: true },
+    });
+    expect(saved).toEqual({ status: "INGRESADO", technicianId: null });
+    const reverted = await prisma.orderEvent.findMany({
+      where: { orderId: order.id, type: "STATUS_REVERTED" },
+    });
+    expect(reverted).toEqual([
+      expect.objectContaining({
+        fromStatus: "EN_DIAGNOSTICO",
+        toStatus: "INGRESADO",
+      }),
+    ]);
+  });
 });
