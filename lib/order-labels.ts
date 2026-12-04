@@ -75,6 +75,7 @@ export const ORDER_EVENT_LABELS: Record<OrderEventType, string> = {
   PAYMENT_RECORDED: "Cobro registrado",
   DELIVERED: "Entrega",
   DETAILS_UPDATED: "Datos corregidos",
+  STATUS_REVERTED: "Estado revertido",
 };
 
 /** Carga de un técnico: "Sin órdenes activas", "1 orden activa", "3 órdenes activas". */
