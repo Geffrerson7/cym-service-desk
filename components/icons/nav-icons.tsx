@@ -137,6 +137,17 @@ export function MenuIcon({ className }: IconProps) {
   );
 }
 
+/** Cuenta propia */
+function UserCircleIcon({ className }: IconProps) {
+  return (
+    <svg className={className} {...svgProps}>
+      <circle cx="12" cy="12" r="9" />
+      <circle cx="12" cy="10" r="3" />
+      <path d="M6.2 18.4a6.5 6.5 0 0 1 11.6 0" />
+    </svg>
+  );
+}
+
 export const NAV_ICONS: Record<NavIconName, ComponentType<IconProps>> = {
   home: HomeIcon,
   orders: ClipboardIcon,
@@ -146,4 +157,5 @@ export const NAV_ICONS: Record<NavIconName, ComponentType<IconProps>> = {
   staff: BadgeIcon,
   tariffs: CoinsIcon,
   brand: PaletteIcon,
+  account: UserCircleIcon,
 };

@@ -10,15 +10,15 @@ const branchIdSchema = z
   .string({ error: "Elige la sucursal." })
   .min(1, { error: "Elige la sucursal." });
 
-const nameSchema = requiredText("Ingresa el nombre.", 80);
-const emailSchema = z
+export const nameSchema = requiredText("Ingresa el nombre.", 80);
+export const emailSchema = z
   .string({ error: "Ingresa el correo." })
   .trim()
   .toLowerCase()
   .pipe(z.email({ error: "Ingresa un correo válido." }));
 const roleSchema = z.enum(STAFF_ROLES, { error: "Elige el rol." });
 
-function passwordSchema(requiredMessage: string) {
+export function passwordSchema(requiredMessage: string) {
   return z
     .string({ error: requiredMessage })
     .min(1, { error: requiredMessage })
