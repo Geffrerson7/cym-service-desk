@@ -356,12 +356,14 @@ model ServiceOrder {
   isPriority      Boolean @default(false)
 
   // Garantía de producto (solo type = WARRANTY)
-  purchaseReceipt   String?
-  purchaseDate      DateTime?      @db.Date
-  warrantyMonths    Int?
+  purchaseReceipt     String?
+  purchaseDate        DateTime?      @db.Date
+  warrantyMonths      Int?
   /// Excepción aprobada por la marca aunque el plazo haya vencido.
-  warrantyException Boolean        @default(false)
-  warrantyCause     WarrantyCause?
+  warrantyException   Boolean        @default(false)
+  warrantyCause       WarrantyCause?
+  /// Motivo de la clasificación que escribió el técnico (HU-17).
+  warrantyCauseReason String?
 
   // Servicio técnico autorizado (STA) de la marca
   staName             String?

@@ -299,7 +299,10 @@ suite("order-repository (Postgres)", async () => {
       },
       toStatus: "DERIVADO_A_SERVICIO" as const,
       detail: "Mal uso: golpe en la bisagra.",
-      warrantyCause: "MISUSE" as const,
+      warrantyCause: {
+        cause: "MISUSE" as const,
+        reason: "Golpe en la bisagra.",
+      },
     };
     await expect(repo.changeOrderStatus(change)).resolves.toBe(true);
     // Segunda vez con el estado ya viejo: no se aplica ni deja historial.
@@ -307,11 +310,12 @@ suite("order-repository (Postgres)", async () => {
 
     const saved = await prisma.serviceOrder.findUniqueOrThrow({
       where: { id: order.id },
-      select: { status: true, warrantyCause: true },
+      select: { status: true, warrantyCause: true, warrantyCauseReason: true },
     });
     expect(saved).toEqual({
       status: "DERIVADO_A_SERVICIO",
       warrantyCause: "MISUSE",
+      warrantyCauseReason: "Golpe en la bisagra.",
     });
     const changes = await prisma.orderEvent.findMany({
       where: { orderId: order.id, type: "STATUS_CHANGED" },

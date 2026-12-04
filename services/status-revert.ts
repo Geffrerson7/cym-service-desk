@@ -46,6 +46,7 @@ export type RevertCleanup = {
   warrantyMonths?: null;
   warrantyException?: false;
   warrantyCause?: null;
+  warrantyCauseReason?: null;
 };
 
 /**
@@ -78,7 +79,7 @@ export function revertCleanup(target: OrderStatus): {
       };
     case "EVALUACION_GARANTIA":
       return {
-        data: { warrantyCause: null },
+        data: { warrantyCause: null, warrantyCauseReason: null },
         effect: "Se borra la clasificación de la causa de la falla.",
       };
     default:

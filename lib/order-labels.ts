@@ -6,6 +6,7 @@ import type {
   OrderEventType,
   OrderType,
   PhysicalCondition,
+  WarrantyCause,
 } from "@/generated/prisma/enums";
 
 export const ORDER_TYPE_LABELS: Record<OrderType, string> = {
@@ -31,6 +32,13 @@ export const PHYSICAL_CONDITION_LABELS: Record<PhysicalCondition, string> = {
   DENTS: "Golpes",
   CRACKS: "Fisuras",
   MISSING_SCREWS: "Faltan tornillos",
+};
+
+/** Causa de la falla en garantía (HU-17), igual que las opciones del técnico. */
+export const WARRANTY_CAUSE_LABELS: Record<WarrantyCause, string> = {
+  MISUSE: "Mal uso",
+  SOFTWARE: "Problema de software/configuración",
+  FACTORY_DEFECT: "Defecto de fábrica",
 };
 
 /** "Cargador, Mouse, Otros: funda" o "Sin accesorios" (HU-07, criterio 3). */
