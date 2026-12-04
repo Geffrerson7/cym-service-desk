@@ -151,15 +151,53 @@ suite("staff-repository: carga de los técnicos (Postgres)", async () => {
     ]);
   });
 
-  it("el detalle trae solo las órdenes activas (HU-11, criterio 2)", async () => {
-    const technician = await repo.findTechnicianWithActiveOrders(
+  it("el detalle trae solo las órdenes activas, paginadas (HU-11, criterio 2)", async () => {
+    const technician = await repo.findTechnicianWithActiveCount(
       ids.busy,
       FINAL_STATUS_LIST,
     );
-    expect(technician?.assignedOrders.map((o) => o.status)).toEqual([
+    expect(technician?.activeOrders).toBe(2);
+    const orders = await repo.listTechnicianActiveOrders(
+      ids.busy,
+      FINAL_STATUS_LIST,
+      {},
+      { skip: 0, take: 10 },
+    );
+    expect(orders.map((o) => o.status)).toEqual([
       "EN_DIAGNOSTICO",
       "ESPERANDO_APROBACION",
     ]);
+    const second = await repo.listTechnicianActiveOrders(
+      ids.busy,
+      FINAL_STATUS_LIST,
+      {},
+      { skip: 1, take: 1 },
+    );
+    expect(second.map((o) => o.status)).toEqual(["ESPERANDO_APROBACION"]);
+
+    // Filtros: estado, un estado final (no trae nada) y rango de ingreso.
+    await expect(
+      repo.countTechnicianActiveOrders(ids.busy, FINAL_STATUS_LIST, {
+        status: "ESPERANDO_APROBACION",
+      }),
+    ).resolves.toBe(1);
+    await expect(
+      repo.countTechnicianActiveOrders(ids.busy, FINAL_STATUS_LIST, {
+        status: "ENTREGADO",
+      }),
+    ).resolves.toBe(0);
+    const now = Date.now();
+    await expect(
+      repo.countTechnicianActiveOrders(ids.busy, FINAL_STATUS_LIST, {
+        receivedFrom: new Date(now - 60 * 60 * 1000),
+        receivedBefore: new Date(now + 60 * 60 * 1000),
+      }),
+    ).resolves.toBe(2);
+    await expect(
+      repo.countTechnicianActiveOrders(ids.busy, FINAL_STATUS_LIST, {
+        receivedBefore: new Date(now - 24 * 60 * 60 * 1000),
+      }),
+    ).resolves.toBe(0);
   });
 
   it("el selector de asignación muestra la misma carga (HU-11, criterio 3)", async () => {

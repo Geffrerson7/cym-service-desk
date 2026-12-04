@@ -232,12 +232,12 @@ export async function listTechnicianWorkload(
   }));
 }
 
-/** Un técnico con sus órdenes activas, de la más antigua a la más reciente. */
-export function findTechnicianWithActiveOrders(
+/** Un técnico con el total de sus órdenes activas (HU-11). */
+export async function findTechnicianWithActiveCount(
   id: string,
   finalStatuses: readonly OrderStatus[],
 ) {
-  return prisma.user.findUnique({
+  const technician = await prisma.user.findUnique({
     where: { id },
     select: {
       id: true,
@@ -246,20 +246,78 @@ export function findTechnicianWithActiveOrders(
       isActive: true,
       branchId: true,
       branch: { select: { name: true } },
-      assignedOrders: {
-        ...activeOrdersFilter(finalStatuses),
-        orderBy: [{ receivedAt: "asc" }, { id: "asc" }],
-        select: {
-          id: true,
-          number: true,
-          status: true,
-          receivedAt: true,
-          isPriority: true,
-          equipmentType: { select: { name: true } },
-          brand: true,
-          model: true,
-        },
-      },
+      _count: { select: { assignedOrders: activeOrdersFilter(finalStatuses) } },
+    },
+  });
+  if (!technician) return null;
+  const { _count, ...rest } = technician;
+  return { ...rest, activeOrders: _count.assignedOrders };
+}
+
+/** Filtros de las órdenes de un técnico: estado y rango de ingreso [desde, antes de). */
+export type TechnicianOrderQuery = {
+  status?: OrderStatus;
+  receivedFrom?: Date;
+  receivedBefore?: Date;
+};
+
+function technicianOrdersWhere(
+  technicianId: string,
+  finalStatuses: readonly OrderStatus[],
+  query: TechnicianOrderQuery,
+) {
+  return {
+    technicianId,
+    // Siempre solo activas: un estado final en el filtro no trae nada.
+    status: {
+      notIn: [...finalStatuses],
+      ...(query.status ? { equals: query.status } : {}),
+    },
+    ...(query.receivedFrom || query.receivedBefore
+      ? {
+          receivedAt: {
+            ...(query.receivedFrom ? { gte: query.receivedFrom } : {}),
+            ...(query.receivedBefore ? { lt: query.receivedBefore } : {}),
+          },
+        }
+      : {}),
+  };
+}
+
+export function countTechnicianActiveOrders(
+  technicianId: string,
+  finalStatuses: readonly OrderStatus[],
+  query: TechnicianOrderQuery,
+) {
+  return prisma.serviceOrder.count({
+    where: technicianOrdersWhere(technicianId, finalStatuses, query),
+  });
+}
+
+/**
+ * Una página de las órdenes activas de un técnico, de la más antigua a la más
+ * reciente (orden estable, termina en id).
+ */
+export function listTechnicianActiveOrders(
+  technicianId: string,
+  finalStatuses: readonly OrderStatus[],
+  query: TechnicianOrderQuery,
+  page: { skip: number; take: number },
+) {
+  return prisma.serviceOrder.findMany({
+    where: technicianOrdersWhere(technicianId, finalStatuses, query),
+    orderBy: [{ receivedAt: "asc" }, { id: "asc" }],
+    skip: page.skip,
+    take: page.take,
+    select: {
+      id: true,
+      number: true,
+      status: true,
+      receivedAt: true,
+      isPriority: true,
+      equipmentType: { select: { name: true } },
+      brand: true,
+      model: true,
     },
   });
 }
