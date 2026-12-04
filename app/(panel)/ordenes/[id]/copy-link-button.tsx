@@ -1,5 +1,6 @@
 "use client";
 
+import { CopyIcon } from "@/components/icons/action-icons";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
 
@@ -18,6 +19,7 @@ export function CopyLinkButton({ url }: { url: string }) {
 
   return (
     <Button variant="secondary" onClick={copy}>
+      <CopyIcon className="size-4" />
       Copiar enlace
     </Button>
   );
