@@ -21,7 +21,7 @@ import { requireUser } from "@/services/auth";
 import { ORDER_NO_ACCESS } from "@/services/authorization";
 import { getOrderDetail } from "@/services/orders";
 
-import { PrintButton } from "./print-button";
+import { PrintActions } from "./print-button";
 
 export const metadata: Metadata = { title: "Imprimir orden" };
 
@@ -68,7 +68,7 @@ async function Receipt({
         >
           <span aria-hidden="true">←</span> Volver a la orden
         </Link>
-        <PrintButton />
+        <PrintActions orderNumber={order.number} />
       </div>
 
       <article className="flex flex-col gap-4 rounded-2xl border border-line bg-card p-6 text-sm text-fg print:rounded-none print:border-0 print:p-0 print:text-xs">
@@ -109,6 +109,26 @@ async function Receipt({
           <Row label="Modelo">{order.equipment.model ?? "—"}</Row>
           <Row label="N.° de serie">{order.equipment.serialNumber ?? "—"}</Row>
         </Block>
+
+        {order.warranty ? (
+          <Block title="Garantía">
+            <Row label="Comprobante">{order.warranty.purchaseReceipt}</Row>
+            <Row label="Fecha de compra">{order.warranty.purchaseDate}</Row>
+            <Row label="Plazo">
+              {order.warranty.warrantyMonths === 1
+                ? "1 mes"
+                : `${order.warranty.warrantyMonths} meses`}
+            </Row>
+            <Row label="Vence el">{order.warranty.expiresOn}</Row>
+            <Row label="Vigencia">
+              {order.warranty.isValid
+                ? "Vigente"
+                : order.warranty.exception
+                  ? "Vencida, con excepción de la marca"
+                  : "Vencida"}
+            </Row>
+          </Block>
+        ) : null}
 
         <Block title="Falla reportada" wide>
           <p className="whitespace-pre-line">{order.reportedFault}</p>
