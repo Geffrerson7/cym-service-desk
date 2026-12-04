@@ -6,7 +6,7 @@ const hrefs = (role: Parameters<typeof getNavigation>[0]) =>
   getNavigation(role).map((item) => item.href);
 
 describe("menú según el rol (HU-01, criterio 4)", () => {
-  it("el administrador general ve sucursales, personal, tarifas y marca", () => {
+  it("el administrador general ve sucursales, personal, tarifas, marca y su cuenta", () => {
     expect(hrefs("ADMIN_GENERAL")).toEqual([
       "/",
       "/ordenes",
@@ -16,6 +16,7 @@ describe("menú según el rol (HU-01, criterio 4)", () => {
       "/configuracion/personal",
       "/configuracion/tarifas",
       "/configuracion/marca",
+      "/configuracion/cuenta",
     ]);
   });
 

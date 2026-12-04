@@ -9,7 +9,8 @@ export type NavIconName =
   | "branches"
   | "staff"
   | "tariffs"
-  | "brand";
+  | "brand"
+  | "account";
 
 /** Grupo de la barra lateral. */
 export type NavSection = "operation" | "settings";
@@ -99,6 +100,14 @@ const ENTRIES: readonly NavEntry[] = [
     href: "/configuracion/marca",
     label: "Marca",
     icon: "brand",
+    section: "settings",
+    roles: GENERAL,
+  },
+  {
+    // Datos, foto y contraseña de la propia cuenta del ADMIN_GENERAL.
+    href: "/configuracion/cuenta",
+    label: "Cuenta",
+    icon: "account",
     section: "settings",
     roles: GENERAL,
   },

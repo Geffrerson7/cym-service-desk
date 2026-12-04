@@ -1,3 +1,4 @@
+import { isUniqueViolation } from "@/db/errors";
 import { prisma } from "@/db/prisma";
 
 /** Datos mínimos para decidir si una cuenta puede iniciar sesión. */
@@ -52,4 +53,21 @@ export async function isUserActive(id: string): Promise<boolean> {
     select: { isActive: true },
   });
   return user?.isActive ?? false;
+}
+
+/** Nombre y correo de una cuenta. null si el correo ya lo usa otra cuenta. */
+export async function updateUserProfile(
+  id: string,
+  data: { name: string; email: string },
+) {
+  try {
+    return await prisma.user.update({
+      where: { id },
+      data: { name: data.name, email: data.email },
+      select: { id: true },
+    });
+  } catch (error) {
+    if (isUniqueViolation(error)) return null;
+    throw error;
+  }
 }

@@ -17,6 +17,7 @@ import {
   canViewGlobalSettings,
   checkGlobalSettingsMutation,
 } from "@/services/authorization";
+import { avatarUrl, isMediaConfigured } from "@/services/media";
 import { FINAL_STATUS_LIST } from "@/services/order-state-machine";
 
 export const REASSIGN_ACTIVE_ORDERS = "Reasigna primero sus órdenes activas";
@@ -36,6 +37,8 @@ export type StaffListItem = {
   isActive: boolean;
   branchId: string | null;
   branchName: string | null;
+  /** URL firmada de su foto (para editarla en "Editar"); null = iniciales. */
+  avatarUrl: string | null;
 };
 
 /** Una página del personal (con filtros). null si el usuario no puede verlo. */
@@ -50,6 +53,7 @@ export async function listStaff(
     page,
     pageSize: PAGE_SIZE,
   });
+  const media = isMediaConfigured();
   const staff = await staffRepository.listStaff(filters, {
     skip: pagination.skip,
     take: pagination.pageSize,
@@ -67,6 +71,10 @@ export async function listStaff(
               isActive: member.isActive,
               branchId: member.branchId,
               branchName: member.branch?.name ?? null,
+              avatarUrl:
+                media && member.avatarPublicId
+                  ? avatarUrl(member.avatarPublicId)
+                  : null,
             },
           ]
         : [],
