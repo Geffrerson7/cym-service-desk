@@ -14,6 +14,7 @@ import type {
 } from "@/generated/prisma/enums";
 import { type ActionResult, fail, ok } from "@/lib/action-result";
 import { validateEvidencePhotos } from "@/lib/image-validation";
+import { WARRANTY_CAUSE_LABELS } from "@/lib/order-labels";
 import { generateTrackingToken, trackingPath } from "@/lib/order-number";
 import { PAGE_SIZE, type Paginated, paginate } from "@/lib/pagination";
 import { type DaySchedule, parseStoredSchedule } from "@/lib/schedule";
@@ -58,6 +59,7 @@ import {
   parseTransitionAction,
   resolveTransition,
   targetStatusesFor,
+  type Transition,
   type TransitionAction,
 } from "@/services/order-state-machine";
 import { findOfficialName } from "@/services/decolecta";
@@ -383,6 +385,13 @@ export type OrderDetail = {
     isValid: boolean;
     exception: boolean;
   } | null;
+  /** Causa de la falla que clasificó el técnico (HU-17); null si no hay. */
+  warrantyCause: { label: string; reason: string | null } | null;
+  /**
+   * Opciones para clasificar la causa desde el detalle (HU-17): solo el
+   * técnico asignado y en EVALUACION_GARANTIA. Vacío si no puede.
+   */
+  classifyMoves: BoardMove[];
   technician: { id: string; name: string } | null;
   createdByName: string;
   /** URLs firmadas generadas en cada render; nunca se guardan. */
@@ -486,6 +495,18 @@ export async function getOrderDetail(
           ? { to: revertTo, effect: revertCleanup(revertTo).effect }
           : null,
       warranty: warrantySummary(order),
+      warrantyCause: order.warrantyCause
+        ? {
+            label: WARRANTY_CAUSE_LABELS[order.warrantyCause],
+            reason: order.warrantyCauseReason,
+          }
+        : null,
+      classifyMoves:
+        user.role === "TECNICO" && order.technicianId === user.id
+          ? getAvailableActions(order.status, "TECNICO")
+              .filter((t) => WARRANTY_CAUSE_BY_ACTION[t.action])
+              .map(toBoardMove)
+          : [],
       technician: order.technician,
       createdByName: order.createdBy.name,
       photos: media
@@ -722,6 +743,16 @@ export type BoardCard = {
   moves: BoardMove[];
 };
 
+/** Opción de cambio de estado lista para el navegador (sin los responsables). */
+function toBoardMove(t: Transition): BoardMove {
+  return {
+    action: t.action,
+    to: t.to,
+    label: t.label,
+    detail: t.detail ? { label: t.detail.label, error: t.detail.error } : null,
+  };
+}
+
 export type BoardColumn = { status: OrderStatus; locked: boolean };
 
 export type TechnicianBoard = {
@@ -751,14 +782,7 @@ export async function getTechnicianBoard(
     isPriority: order.isPriority,
     equipmentTypeName: order.equipmentType.name,
     reportedFault: order.reportedFault,
-    moves: getAvailableActions(order.status, "TECNICO").map((t) => ({
-      action: t.action,
-      to: t.to,
-      label: t.label,
-      detail: t.detail
-        ? { label: t.detail.label, error: t.detail.error }
-        : null,
-    })),
+    moves: getAvailableActions(order.status, "TECNICO").map(toBoardMove),
   }));
 
   const targets = targetStatusesFor("TECNICO");
@@ -834,6 +858,7 @@ export async function changeOrderStatus(
     return fail(definition.detail.error, { detail: definition.detail.error });
   }
 
+  const cause = WARRANTY_CAUSE_BY_ACTION[action];
   const saved = await orderRepository.changeOrderStatus({
     orderId,
     actorId: user.id,
@@ -841,7 +866,8 @@ export async function changeOrderStatus(
     toStatus: transition.to,
     // En el historial: la opción elegida y, si hay, el texto escrito.
     detail: text ? `${definition.label}: ${text}` : `${definition.label}.`,
-    warrantyCause: WARRANTY_CAUSE_BY_ACTION[action],
+    // HU-17: la causa y su motivo (obligatorio) se muestran en el detalle.
+    warrantyCause: cause && text ? { cause, reason: text } : undefined,
   });
   if (!saved) return fail(ORDER_CHANGED);
   return ok({ status: transition.to });

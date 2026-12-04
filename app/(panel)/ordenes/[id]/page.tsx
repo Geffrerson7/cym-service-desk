@@ -29,6 +29,7 @@ import {
 
 import { backToListHref } from "../list-query";
 import { AssignTechnicianButton } from "./assign-technician-button";
+import { ClassifyWarrantyButton } from "./classify-warranty-button";
 import { CopyLinkButton } from "./copy-link-button";
 import { DeliverOrderButton } from "./deliver-order-button";
 import { EditOrderButton } from "./edit-order-button";
@@ -259,6 +260,7 @@ async function Detail({
                 </Field>
                 <Field label="Vence el">{order.warranty.expiresOn}</Field>
               </dl>
+              <WarrantyCause order={order} />
             </Panel>
           ) : order.permissions.showWarrantyPurchase ? (
             <Panel title="Garantía">
@@ -370,6 +372,40 @@ function BackLink({ href }: { href: string }) {
     >
       <span aria-hidden="true">←</span> Volver al listado
     </Link>
+  );
+}
+
+/** Causa de la falla en garantía (HU-17): la clasificación o el botón para hacerla. */
+function WarrantyCause({ order }: { order: OrderDetail }) {
+  if (order.warrantyCause) {
+    return (
+      <dl className="flex flex-col gap-3 border-t border-line pt-4">
+        <Field label="Causa de la falla">{order.warrantyCause.label}</Field>
+        {order.warrantyCause.reason ? (
+          <div className="flex flex-col gap-0.5">
+            <dt className="text-sm text-fg-muted">
+              Motivo de la clasificación
+            </dt>
+            <dd className="break-words whitespace-pre-line text-fg">
+              {order.warrantyCause.reason}
+            </dd>
+          </div>
+        ) : null}
+      </dl>
+    );
+  }
+  if (order.classifyMoves.length === 0) return null;
+  return (
+    <div className="flex flex-col gap-3 border-t border-line pt-4">
+      <p className="text-sm text-fg-muted">
+        Revisa el equipo y clasifica la causa de la falla para decidir si va a
+        la marca o pasa a servicio técnico.
+      </p>
+      <ClassifyWarrantyButton
+        order={{ id: order.id, number: order.number, status: order.status }}
+        moves={order.classifyMoves}
+      />
+    </div>
   );
 }
 

@@ -235,6 +235,8 @@ export function findOrderDetail(id: string) {
       purchaseDate: true,
       warrantyMonths: true,
       warrantyException: true,
+      warrantyCause: true,
+      warrantyCauseReason: true,
       branch: {
         select: {
           name: true,
@@ -421,8 +423,8 @@ export function changeOrderStatus(data: {
   expected: { status: OrderStatus; technicianId: string | null };
   toStatus: OrderStatus;
   detail: string;
-  /** Solo en la evaluación de garantía (HU-17). */
-  warrantyCause?: WarrantyCause;
+  /** Solo en la evaluación de garantía (HU-17): causa y motivo. */
+  warrantyCause?: { cause: WarrantyCause; reason: string };
 }): Promise<boolean> {
   return prisma.$transaction(async (tx) => {
     const { count } = await tx.serviceOrder.updateMany({
@@ -433,7 +435,12 @@ export function changeOrderStatus(data: {
       },
       data: {
         status: data.toStatus,
-        ...(data.warrantyCause ? { warrantyCause: data.warrantyCause } : {}),
+        ...(data.warrantyCause
+          ? {
+              warrantyCause: data.warrantyCause.cause,
+              warrantyCauseReason: data.warrantyCause.reason,
+            }
+          : {}),
       },
     });
     if (count === 0) return false;

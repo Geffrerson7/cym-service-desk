@@ -445,6 +445,8 @@ const storedOrder = {
   purchaseDate: null,
   warrantyMonths: null,
   warrantyException: false,
+  warrantyCause: null,
+  warrantyCauseReason: null,
   brand: null,
   model: null,
   serialNumber: null,
@@ -539,6 +541,60 @@ describe("getOrderDetail (HU-09)", () => {
     expect(result.order.trackingPath).toBeNull();
     expect(result.order.permissions.showAssign).toBe(false);
     expect(result.order.permissions.canAddNote).toBe(true);
+  });
+
+  it("el técnico asignado puede clasificar la causa desde el detalle solo en EVALUACION_GARANTIA (HU-17)", async () => {
+    const evaluating = {
+      ...storedOrder,
+      type: "WARRANTY",
+      status: "EVALUACION_GARANTIA",
+      technicianId: "t1",
+    };
+    orderRepo.findOrderDetail.mockResolvedValue(evaluating);
+    const result = await getOrderDetail(technician, "o1");
+    if (result.status !== "ok") throw new Error("se esperaba ok");
+    expect(result.order.classifyMoves).toEqual([
+      expect.objectContaining({
+        action: "CLASSIFY_MISUSE",
+        to: "DERIVADO_A_SERVICIO",
+        label: "Mal uso",
+        detail: {
+          label: "Motivo de la clasificación",
+          error: "Escribe el motivo de la clasificación.",
+        },
+      }),
+      expect.objectContaining({ action: "CLASSIFY_SOFTWARE" }),
+      expect.objectContaining({
+        action: "CLASSIFY_FACTORY_DEFECT",
+        to: "ENVIADO_A_STA",
+      }),
+    ]);
+
+    // El administrador no clasifica (el cuadro se lo asigna al técnico).
+    const admin = await getOrderDetail(general, "o1");
+    if (admin.status !== "ok") throw new Error("se esperaba ok");
+    expect(admin.order.classifyMoves).toEqual([]);
+
+    // Ya clasificada: no hay opciones, y se muestra la causa con su motivo.
+    orderRepo.findOrderDetail.mockResolvedValue({
+      ...evaluating,
+      status: "DERIVADO_A_SERVICIO",
+      warrantyCause: "SOFTWARE",
+      warrantyCauseReason: "Drivers corruptos.",
+    });
+    const classified = await getOrderDetail(technician, "o1");
+    if (classified.status !== "ok") throw new Error("se esperaba ok");
+    expect(classified.order.classifyMoves).toEqual([]);
+    expect(classified.order.warrantyCause).toEqual({
+      label: "Problema de software/configuración",
+      reason: "Drivers corruptos.",
+    });
+  });
+
+  it("sin clasificación, la causa es null", async () => {
+    const result = await getOrderDetail(general, "o1");
+    if (result.status !== "ok") throw new Error("se esperaba ok");
+    expect(result.order.warrantyCause).toBeNull();
   });
 
   it("el técnico no abre órdenes de otro técnico", async () => {
@@ -1040,7 +1096,7 @@ describe("changeOrderStatus (HU-14 y clasificación de garantía de la HU-17)", 
       expect(orderRepo.changeOrderStatus).toHaveBeenCalledWith(
         expect.objectContaining({
           toStatus: to,
-          warrantyCause: cause,
+          warrantyCause: { cause, reason: "Revisado." },
           detail: `${label}: Revisado.`,
         }),
       );

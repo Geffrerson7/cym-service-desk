@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { OrderStatus } from "@/generated/prisma/enums";
+import { WARRANTY_CAUSE_LABELS } from "@/lib/order-labels";
 import {
   actorForRole,
   getAvailableActions,
@@ -277,5 +278,14 @@ describe("targetStatusesFor (columnas del tablero del técnico)", () => {
         "LISTO_PARA_ENTREGA",
       ].sort(),
     );
+  });
+});
+
+describe("causa de la falla en garantía (HU-17)", () => {
+  it("las etiquetas del detalle son las mismas opciones que elige el técnico", () => {
+    const labels = getAvailableActions("EVALUACION_GARANTIA", "TECNICO").map(
+      (t) => t.label,
+    );
+    expect(labels).toEqual(Object.values(WARRANTY_CAUSE_LABELS));
   });
 });
