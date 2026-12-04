@@ -2,6 +2,7 @@
 
 import { useActionState, useState } from "react";
 
+import { UserPlusIcon, UserSwapIcon } from "@/components/icons/action-icons";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -51,6 +52,11 @@ export function AssignTechnicianButton({
         disabled={disabled}
         onClick={() => setOpen(true)}
       >
+        {current ? (
+          <UserSwapIcon className="size-4" />
+        ) : (
+          <UserPlusIcon className="size-4" />
+        )}
         {label}
       </Button>
       <Dialog

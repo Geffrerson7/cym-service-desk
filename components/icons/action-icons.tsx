@@ -64,6 +64,32 @@ export function SwapIcon({ className }: IconProps) {
   );
 }
 
+/** Asignar técnico (persona con "+") */
+export function UserPlusIcon({ className }: IconProps) {
+  return (
+    <svg className={className} {...svgProps}>
+      <circle cx="8" cy="8" r="3.5" />
+      <path d="M2 20a6 6 0 0 1 12 0" />
+      <path d="M19 8v6" />
+      <path d="M16 11h6" />
+    </svg>
+  );
+}
+
+/** Cambiar técnico (persona con flechas de intercambio) */
+export function UserSwapIcon({ className }: IconProps) {
+  return (
+    <svg className={className} {...svgProps}>
+      <circle cx="8" cy="8" r="3.5" />
+      <path d="M2 20a6 6 0 0 1 12 0" />
+      <path d="M16 8h5" />
+      <path d="m19 6 2 2-2 2" />
+      <path d="M21 14h-5" />
+      <path d="m18 12-2 2 2 2" />
+    </svg>
+  );
+}
+
 /** Restablecer contraseña */
 export function KeyIcon({ className }: IconProps) {
   return (
