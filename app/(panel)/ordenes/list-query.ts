@@ -22,6 +22,7 @@ export function listQueryParams(
     estado: filters.status,
     tipo: filters.type,
     sucursal: filters.branchId,
+    envio: filters.shipment,
     pagina: page > 1 ? String(page) : undefined,
   };
 }
@@ -35,7 +36,14 @@ export function backToListHref(volver: string | string[] | undefined): string {
   const source = new URLSearchParams(volver);
   const kept = new URLSearchParams();
   if (source.get("vista") === "lista") kept.set("vista", "lista");
-  for (const key of ["buscar", "estado", "tipo", "sucursal", "pagina"]) {
+  for (const key of [
+    "buscar",
+    "estado",
+    "tipo",
+    "sucursal",
+    "envio",
+    "pagina",
+  ]) {
     const value = source.get(key);
     if (value) kept.set(key, value.slice(0, 80));
   }

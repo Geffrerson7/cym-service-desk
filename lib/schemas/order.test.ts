@@ -11,6 +11,7 @@ import {
   orderEditSchema,
   orderNoteSchema,
   orderStatusChangeSchema,
+  staShipmentSchema,
   warrantyPurchaseSchema,
 } from "./order";
 
@@ -401,5 +402,48 @@ describe("datos de compra de la garantía (HU-16, criterio 1)", () => {
       warrantyMonths: 12,
       warrantyException: false,
     });
+  });
+});
+
+describe("envío a la marca (HU-18)", () => {
+  it("pide el STA y la fecha de envío", () => {
+    const result = staShipmentSchema.safeParse({ staName: " ", staSentAt: "" });
+    expect(result.success).toBe(false);
+    if (result.success) return;
+    expect(fieldErrorsFromZod(result.error)).toEqual({
+      staName: "Escribe el nombre del servicio técnico autorizado.",
+      staSentAt: "Escribe la fecha de envío.",
+    });
+  });
+
+  it("la fecha no puede ser posterior a hoy en Lima", () => {
+    vi.useFakeTimers();
+    // 23:30 del 04/12 en Lima = 05/12 en UTC.
+    vi.setSystemTime(new Date("2026-12-05T04:30:00Z"));
+    try {
+      expect(
+        staShipmentSchema.safeParse({
+          staName: "Servitec",
+          staSentAt: "2026-12-04",
+        }).success,
+      ).toBe(true);
+      expect(
+        staShipmentSchema.safeParse({
+          staName: "Servitec",
+          staSentAt: "2026-12-05",
+        }).success,
+      ).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("el filtro ignora valores desconocidos", () => {
+    expect(orderFiltersSchema.parse({ shipment: "en-la-marca" })).toEqual({
+      shipment: "en-la-marca",
+    });
+    expect(orderFiltersSchema.parse({ shipment: "otra" }).shipment).toBe(
+      undefined,
+    );
   });
 });

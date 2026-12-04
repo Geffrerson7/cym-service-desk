@@ -202,6 +202,10 @@ export const orderCreateWithBranchSchema = z
 
 export type OrderCreateInput = z.infer<typeof orderCreateSchema>;
 
+/** Valores del filtro "Envío a la marca" en la URL (?envio=…). */
+export const STA_SHIPMENT_FILTERS = ["por-enviar", "en-la-marca"] as const;
+export type StaShipmentFilter = (typeof STA_SHIPMENT_FILTERS)[number];
+
 /** Filtros del listado (HU-08). Valores inválidos se ignoran. */
 export const orderFiltersSchema = z.object({
   query: z
@@ -214,6 +218,8 @@ export const orderFiltersSchema = z.object({
   status: z.enum(OrderStatus).optional().catch(undefined),
   type: z.enum(OrderType).optional().catch(undefined),
   branchId: z.string().min(1).optional().catch(undefined),
+  /** HU-18: órdenes en ENVIADO_A_STA sin fecha de envío o ya en la marca. */
+  shipment: z.enum(STA_SHIPMENT_FILTERS).optional().catch(undefined),
 });
 
 export type OrderFilters = z.infer<typeof orderFiltersSchema>;
@@ -254,6 +260,29 @@ export type OrderStatusChangeInput = {
   expectedStatus: OrderStatus;
   detail: string | null;
 };
+
+/**
+ * Envío del equipo al servicio técnico autorizado de la marca (HU-18,
+ * criterio 1): nombre del STA de destino y fecha de envío, ambos
+ * obligatorios. La fecha no puede ser futura; que no sea anterior al ingreso
+ * lo comprueba el servidor con la orden.
+ */
+export const staShipmentSchema = z.object({
+  staName: requiredText(
+    "Escribe el nombre del servicio técnico autorizado.",
+    120,
+  ),
+  staSentAt: z
+    .string({ error: "Escribe la fecha de envío." })
+    .trim()
+    .min(1, { error: "Escribe la fecha de envío." })
+    .refine(isPlainDate, { error: "Escribe una fecha válida." })
+    .refine((date) => date <= todayInLima(), {
+      error: "La fecha de envío no puede ser posterior a hoy.",
+    }),
+});
+
+export type StaShipmentInput = z.infer<typeof staShipmentSchema>;
 
 export const ACCESSORIES_NOT_CHECKED =
   "Confirma que verificaste el equipo y los accesorios con el cliente.";

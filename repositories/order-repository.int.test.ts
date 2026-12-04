@@ -563,4 +563,87 @@ suite("order-repository (Postgres)", async () => {
       }),
     ]);
   });
+
+  it("registra y corrige el envío a la marca sin cambiar el estado (HU-18)", async () => {
+    const order = await repo.createServiceOrder({
+      ...newOrder(randomDni()),
+      type: "WARRANTY",
+      status: "ENVIADO_A_STA",
+    });
+    const sentAt = new Date("2026-12-03T00:00:00Z");
+    const first = {
+      orderId: order.id,
+      actorId: ids.admin,
+      expected: { staName: null, staSentAt: null },
+      staName: "Servitec",
+      staSentAt: sentAt,
+      detail: "Enviado a Servitec, el 03/12/2026.",
+    };
+    await expect(repo.registerStaShipment(first)).resolves.toBe(true);
+    // Repetirlo con los datos ya viejos no pisa el envío ni deja historial.
+    await expect(repo.registerStaShipment(first)).resolves.toBe(false);
+
+    await expect(
+      repo.registerStaShipment({
+        ...first,
+        expected: { staName: "Servitec", staSentAt: sentAt },
+        staName: "Servitec Lima",
+        detail: "Envío corregido.",
+      }),
+    ).resolves.toBe(true);
+
+    const saved = await repo.findOrderForShipment(order.id);
+    expect(saved).toMatchObject({
+      status: "ENVIADO_A_STA",
+      staName: "Servitec Lima",
+      staSentAt: sentAt,
+    });
+    const events = await prisma.orderEvent.findMany({
+      where: { orderId: order.id, type: "STA_SENT" },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    });
+    expect(events.map((event) => event.detail)).toEqual([
+      "Enviado a Servitec, el 03/12/2026.",
+      "Envío corregido.",
+    ]);
+
+    // Fuera de ENVIADO_A_STA no se registra.
+    await prisma.serviceOrder.update({
+      where: { id: order.id },
+      data: { status: "LISTO_ENTREGA_GARANTIA" },
+    });
+    await expect(
+      repo.registerStaShipment({
+        ...first,
+        expected: { staName: "Servitec Lima", staSentAt: sentAt },
+      }),
+    ).resolves.toBe(false);
+  });
+
+  it("filtra Enviado a la marca por enviar o ya en la marca (HU-18)", async () => {
+    const warranty = (status: "ENVIADO_A_STA" | "LISTO_ENTREGA_GARANTIA") =>
+      repo.createServiceOrder({
+        ...newOrder(randomDni()),
+        type: "WARRANTY",
+        status,
+      });
+    const pending = await warranty("ENVIADO_A_STA");
+    const inBrand = await warranty("ENVIADO_A_STA");
+    const returned = await warranty("LISTO_ENTREGA_GARANTIA");
+    const sentAt = new Date("2026-12-03T00:00:00Z");
+    await prisma.serviceOrder.updateMany({
+      where: { id: { in: [inBrand.id, returned.id] } },
+      data: { staName: "Servitec", staSentAt: sentAt },
+    });
+
+    const scope = { branchId: ids.branch };
+    const page = { skip: 0, take: 50 };
+    const shipmentIds = async (shipment: "por-enviar" | "en-la-marca") =>
+      (await repo.listOrders(scope, { shipment }, page)).map((o) => o.id);
+    await expect(shipmentIds("por-enviar")).resolves.toEqual([pending.id]);
+    await expect(shipmentIds("en-la-marca")).resolves.toEqual([inBrand.id]);
+    await expect(
+      repo.countOrders(scope, { shipment: "en-la-marca", status: "INGRESADO" }),
+    ).resolves.toBe(0);
+  });
 });

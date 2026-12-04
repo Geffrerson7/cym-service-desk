@@ -5,7 +5,13 @@ import { backToListHref, listQueryParams, parseViewParam } from "./list-query";
 describe("volver al listado sin perder filtros (HU-09, criterio 3)", () => {
   it("conserva búsqueda, filtros y página", () => {
     const params = listQueryParams(
-      { query: "rosa", status: "INGRESADO", type: "SERVICE", branchId: "b1" },
+      {
+        query: "rosa",
+        status: "ENVIADO_A_STA",
+        type: "SERVICE",
+        branchId: "b1",
+        shipment: "por-enviar",
+      },
       3,
     );
     const volver = new URLSearchParams(
@@ -14,7 +20,7 @@ describe("volver al listado sin perder filtros (HU-09, criterio 3)", () => {
       ),
     ).toString();
     expect(backToListHref(volver)).toBe(
-      "/ordenes?buscar=rosa&estado=INGRESADO&tipo=SERVICE&sucursal=b1&pagina=3",
+      "/ordenes?buscar=rosa&estado=ENVIADO_A_STA&tipo=SERVICE&sucursal=b1&envio=por-enviar&pagina=3",
     );
   });
 

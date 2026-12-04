@@ -157,6 +157,17 @@ function orderWhere(
   // El filtro de sucursal nunca amplía el alcance del rol.
   if (filters.branchId && !scope.branchId) where.branchId = filters.branchId;
 
+  // HU-18: en ENVIADO_A_STA, sin fecha de envío = "Por enviar"; con fecha =
+  // "En la marca". Se combina con el filtro de estado (AND).
+  if (filters.shipment) {
+    where.AND = [
+      { status: "ENVIADO_A_STA" },
+      {
+        staSentAt: filters.shipment === "por-enviar" ? null : { not: null },
+      },
+    ];
+  }
+
   if (filters.query) {
     const query = filters.query;
     where.OR = [
@@ -199,6 +210,7 @@ export function listOrders(
       status: true,
       isPriority: true,
       reportedFault: true,
+      staSentAt: true,
       branch: { select: { name: true } },
       customer: { select: { name: true } },
       equipmentType: { select: { name: true } },
@@ -237,6 +249,8 @@ export function findOrderDetail(id: string) {
       warrantyException: true,
       warrantyCause: true,
       warrantyCauseReason: true,
+      staName: true,
+      staSentAt: true,
       branch: {
         select: {
           name: true,
@@ -574,6 +588,61 @@ export function registerWarrantyPurchase(data: {
         actorId: data.actorId,
         fromStatus: data.fromStatus,
         toStatus: data.toStatus,
+        detail: data.detail,
+      },
+    });
+    return true;
+  });
+}
+
+// ── Envío al servicio técnico autorizado de la marca (HU-18) ────
+
+/** Datos de la orden para registrar o corregir el envío a la marca. */
+export function findOrderForShipment(id: string) {
+  return prisma.serviceOrder.findUnique({
+    where: { id },
+    select: {
+      id: true,
+      status: true,
+      receivedAt: true,
+      branchId: true,
+      staName: true,
+      staSentAt: true,
+    },
+  });
+}
+
+/**
+ * Guarda el STA de destino y la fecha de envío sin cambiar el estado, solo si
+ * la orden sigue en ENVIADO_A_STA con los datos de envío que vio el
+ * administrador (evita pisar una corrección simultánea). El historial
+ * (STA_SENT) va en la misma transacción. false si la orden cambió.
+ */
+export function registerStaShipment(data: {
+  orderId: string;
+  actorId: string;
+  expected: { staName: string | null; staSentAt: Date | null };
+  staName: string;
+  staSentAt: Date;
+  detail: string;
+}): Promise<boolean> {
+  return prisma.$transaction(async (tx) => {
+    const { count } = await tx.serviceOrder.updateMany({
+      where: {
+        id: data.orderId,
+        status: "ENVIADO_A_STA",
+        staName: data.expected.staName,
+        staSentAt: data.expected.staSentAt,
+      },
+      data: { staName: data.staName, staSentAt: data.staSentAt },
+    });
+    if (count === 0) return false;
+
+    await tx.orderEvent.create({
+      data: {
+        orderId: data.orderId,
+        type: "STA_SENT",
+        actorId: data.actorId,
         detail: data.detail,
       },
     });

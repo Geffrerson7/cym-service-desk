@@ -15,7 +15,7 @@ import { Select } from "@/components/ui/select";
 import { Table, TBody, Td, Th, THead } from "@/components/ui/table";
 import { TableLoading } from "@/components/ui/table-loading";
 import { formatLimaDate } from "@/lib/dates";
-import { ORDER_TYPE_LABELS } from "@/lib/order-labels";
+import { ORDER_TYPE_LABELS, STA_SHIPMENT_LABELS } from "@/lib/order-labels";
 import { ORDER_STATUS_LIST, orderStatusLabel } from "@/lib/order-status";
 import { parsePageParam } from "@/lib/pagination";
 import { type OrderFilters, orderFiltersSchema } from "@/lib/schemas/order";
@@ -48,12 +48,13 @@ async function Orders({
   searchParams: PageProps<"/ordenes">["searchParams"];
 }) {
   const [params, user] = await Promise.all([searchParams, requireUser()]);
-  // Filtros en la URL (?buscar=…&estado=…&tipo=…&sucursal=…); valores inválidos se ignoran.
+  // Filtros en la URL (?buscar=…&estado=…&tipo=…&sucursal=…&envio=…); valores inválidos se ignoran.
   const filters = orderFiltersSchema.parse({
     query: params.buscar,
     status: params.estado,
     type: params.tipo,
     branchId: params.sucursal,
+    shipment: params.envio,
   });
   const page = parsePageParam(params.pagina);
   const [formOptions, branches] = await Promise.all([
@@ -68,7 +69,11 @@ async function Orders({
     ? parseViewParam(params.vista)
     : "lista";
   const isFiltered = Boolean(
-    filters.query || filters.status || filters.type || filters.branchId,
+    filters.query ||
+    filters.status ||
+    filters.type ||
+    filters.branchId ||
+    filters.shipment,
   );
   // Cambia con cada búsqueda, filtro o página: muestra el spinner de la tabla.
   const resultsKey = JSON.stringify({ ...filters, page });
@@ -118,8 +123,8 @@ async function Orders({
             action="/ordenes"
             className={`grid gap-3 rounded-xl border border-line bg-card p-4 sm:items-end ${
               branches
-                ? "sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_1fr_auto]"
-                : "sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_auto]"
+                ? "sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_1fr_1fr_auto]"
+                : "sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_1fr_auto]"
             }`}
           >
             {isTechnician ? (
@@ -156,6 +161,17 @@ async function Orders({
               <option value="">Todos</option>
               <option value="SERVICE">{ORDER_TYPE_LABELS.SERVICE}</option>
               <option value="WARRANTY">{ORDER_TYPE_LABELS.WARRANTY}</option>
+            </Select>
+            {/* HU-18: órdenes en "Enviado a la marca" por enviar o ya en la marca. */}
+            <Select
+              id="envio"
+              name="envio"
+              label="Envío a la marca"
+              defaultValue={filters.shipment ?? ""}
+            >
+              <option value="">Todos</option>
+              <option value="por-enviar">{STA_SHIPMENT_LABELS.PENDING}</option>
+              <option value="en-la-marca">{STA_SHIPMENT_LABELS.SENT}</option>
             </Select>
             {branches ? (
               <Select
@@ -383,7 +399,7 @@ async function OrdersTable({
                 <Td>{order.equipmentTypeName}</Td>
                 <Td>{ORDER_TYPE_LABELS[order.type]}</Td>
                 <Td>
-                  <OrderStatusBadge status={order.status} />
+                  <OrderStatusCell order={order} />
                 </Td>
                 <Td className={order.technicianName ? "" : "text-fg-muted"}>
                   {order.technicianName ?? "Sin asignar"}
@@ -446,7 +462,7 @@ function TechnicianOrders({
                 </Td>
                 <Td>{ORDER_TYPE_LABELS[order.type]}</Td>
                 <Td>
-                  <OrderStatusBadge status={order.status} />
+                  <OrderStatusCell order={order} />
                 </Td>
               </tr>
             ))}
@@ -468,7 +484,7 @@ function TechnicianOrders({
                   </span>
                   {order.isPriority ? <OrderPriorityTag /> : null}
                 </span>
-                <OrderStatusBadge status={order.status} />
+                <OrderStatusCell order={order} />
               </span>
               <span className="text-sm font-medium text-fg">
                 {order.equipmentTypeName} · {ORDER_TYPE_LABELS[order.type]}
@@ -495,7 +511,7 @@ function OrderCard({ order, href }: { order: OrderListItem; href: string }) {
           <span className="font-mono font-medium text-accent-ink">
             {order.number}
           </span>
-          <OrderStatusBadge status={order.status} />
+          <OrderStatusCell order={order} />
         </div>
         <p className="font-medium text-fg">{order.customerName}</p>
         <p className="text-sm text-fg-muted">
@@ -507,6 +523,19 @@ function OrderCard({ order, href }: { order: OrderListItem; href: string }) {
         </p>
       </Link>
     </li>
+  );
+}
+
+/** Estado de la orden y, en "Enviado a la marca", si está por enviar o ya en la marca (HU-18). */
+function OrderStatusCell({ order }: { order: OrderListItem }) {
+  if (!order.staShipment) return <OrderStatusBadge status={order.status} />;
+  return (
+    <span className="inline-flex flex-col items-start gap-1">
+      <OrderStatusBadge status={order.status} />
+      <span className="text-xs text-fg-muted">
+        {STA_SHIPMENT_LABELS[order.staShipment]}
+      </span>
+    </span>
   );
 }
 

@@ -14,6 +14,7 @@ import {
   describeAccessories,
   describeConditions,
   ORDER_TYPE_LABELS,
+  STA_SHIPMENT_LABELS,
 } from "@/lib/order-labels";
 import { qrSvg } from "@/lib/qr";
 import { appOrigin } from "@/lib/request";
@@ -37,6 +38,7 @@ import { NoteForm } from "./note-form";
 import { OrderHistory } from "./order-history";
 import { PhotoGallery } from "./photo-gallery";
 import { RevertStatusButton } from "./revert-status-button";
+import { StaShipmentButton } from "./sta-shipment-button";
 import { WarrantyPurchaseButton } from "./warranty-purchase-button";
 
 export const metadata: Metadata = { title: "Detalle de la orden" };
@@ -277,6 +279,10 @@ async function Detail({
             </Panel>
           ) : null}
 
+          {order.staShipment ? (
+            <StaShipmentPanel order={order} shipment={order.staShipment} />
+          ) : null}
+
           {order.deliveredAt ? (
             <Panel title="Entrega">
               <p className="text-fg">
@@ -372,6 +378,51 @@ function BackLink({ href }: { href: string }) {
     >
       <span aria-hidden="true">←</span> Volver al listado
     </Link>
+  );
+}
+
+/** Envío al servicio técnico autorizado de la marca (HU-18). */
+function StaShipmentPanel({
+  order,
+  shipment,
+}: {
+  order: OrderDetail;
+  shipment: NonNullable<OrderDetail["staShipment"]>;
+}) {
+  const registered =
+    shipment.staName && shipment.sentAt
+      ? { staName: shipment.staName, sentAt: shipment.sentAt }
+      : null;
+  return (
+    <Panel title="Envío a la marca">
+      {shipment.state ? (
+        <p className="font-medium text-fg">
+          {STA_SHIPMENT_LABELS[shipment.state]}
+        </p>
+      ) : null}
+      {registered ? (
+        <dl className="flex flex-col gap-3">
+          <Field label="Servicio técnico autorizado">
+            {registered.staName}
+          </Field>
+          <Field label="Fecha de envío">{shipment.sentOn}</Field>
+        </dl>
+      ) : (
+        <p className="text-sm text-fg-muted">
+          Registra el servicio técnico autorizado y la fecha cuando el equipo
+          salga a la marca.
+        </p>
+      )}
+      {order.permissions.showStaShipment ? (
+        <StaShipmentButton
+          orderId={order.id}
+          orderNumber={order.number}
+          intakeDate={toLimaPlainDate(order.receivedAt)}
+          current={registered}
+          disabled={!order.permissions.canStaShipment}
+        />
+      ) : null}
+    </Panel>
   );
 }
 
