@@ -39,6 +39,7 @@ export function listStaff(
       role: true,
       isActive: true,
       branchId: true,
+      avatarPublicId: true,
       branch: { select: { name: true } },
     },
   });

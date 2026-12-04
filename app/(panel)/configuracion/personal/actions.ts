@@ -17,6 +17,7 @@ import {
   staffUpdateSchema,
 } from "@/lib/schemas/staff";
 import { getCurrentUser } from "@/services/auth";
+import { removeUserAvatar, updateUserAvatar } from "@/services/profile";
 import {
   changeStaffBranch,
   createStaffAccount,
@@ -151,6 +152,51 @@ export async function setStaffActiveAction(
     if (!result.ok) return result;
   } catch (error) {
     logUnexpected("setStaffActiveAction", user.id, error);
+    return fail(UNEXPECTED_ERROR);
+  }
+  refresh();
+  return ok(null);
+}
+
+/** Sube o cambia la foto de una cuenta del personal (solo ADMIN_GENERAL). */
+export async function updateStaffAvatarAction(
+  id: string,
+  _previous: ActionResult<null> | null,
+  formData: FormData,
+): Promise<ActionResult<null>> {
+  const user = await getCurrentUser();
+  if (!user) return fail(SESSION_EXPIRED);
+
+  const file = formData.get("avatar");
+  if (!(file instanceof File) || file.size === 0) {
+    return fail("Elige una foto.", { avatar: "Elige una foto." });
+  }
+
+  try {
+    // El tipo se valida en el servicio por los bytes del archivo, no por file.type.
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const result = await updateUserAvatar(user, id, bytes);
+    if (!result.ok) return result;
+  } catch (error) {
+    logUnexpected("updateStaffAvatarAction", user.id, error);
+    return fail(UNEXPECTED_ERROR);
+  }
+  refresh();
+  return ok(null);
+}
+
+/** Quita la foto de una cuenta del personal (vuelven las iniciales). */
+export async function removeStaffAvatarAction(
+  id: string,
+): Promise<ActionResult<null>> {
+  const user = await getCurrentUser();
+  if (!user) return fail(SESSION_EXPIRED);
+
+  try {
+    const result = await removeUserAvatar(user, id);
+    if (!result.ok) return result;
+  } catch (error) {
+    logUnexpected("removeStaffAvatarAction", user.id, error);
     return fail(UNEXPECTED_ERROR);
   }
   refresh();

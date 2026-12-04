@@ -15,10 +15,6 @@ vi.mock("next/headers", () => ({ cookies: async () => cookieStore }));
 vi.mock("next/navigation", () => ({ redirect }));
 vi.mock("next/cache", () => ({ refresh: vi.fn() }));
 vi.mock("@/services/auth", () => authService);
-vi.mock("@/services/profile", () => ({
-  updateAvatar: vi.fn(),
-  removeAvatar: vi.fn(),
-}));
 
 const { logoutAction } = await import("./actions");
 

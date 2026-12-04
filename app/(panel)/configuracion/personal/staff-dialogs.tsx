@@ -2,12 +2,15 @@
 
 import { useState } from "react";
 
+import { AvatarEditor } from "@/components/panel/avatar-editor";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { IconButton } from "@/components/ui/icon-button";
 import { useToast } from "@/components/ui/toast";
 
 import type { StaffRole } from "@/lib/schemas/staff";
+
+import { removeStaffAvatarAction, updateStaffAvatarAction } from "./actions";
 
 import {
   type BranchChoice,
@@ -112,13 +115,19 @@ export function ChangeStaffBranchButton({
   );
 }
 
-/** "Editar": nombre, correo y rol en un modal. */
+/** "Editar": foto, nombre, correo y rol en un modal (solo ADMIN_GENERAL). */
 export function EditStaffButton({
   member,
   disabled = false,
   iconOnly = false,
 }: {
-  member: { id: string; name: string; email: string; role: StaffRole };
+  member: {
+    id: string;
+    name: string;
+    email: string;
+    role: StaffRole;
+    avatarUrl: string | null;
+  };
   disabled?: boolean;
   /** Botón de ícono con tooltip (en la tabla). */
   iconOnly?: boolean;
@@ -151,15 +160,49 @@ export function EditStaffButton({
         onClose={close}
         title={`Editar a ${member.name}`}
         description="La sucursal se cambia con la opción “Cambiar sucursal”."
+        size="lg"
       >
-        <EditStaffForm
-          member={member}
-          onSuccess={() => {
-            close();
-            toast.success("Datos de la cuenta actualizados.");
-          }}
-          onCancel={close}
-        />
+        {/* Desde md: foto a la izquierda y datos a la derecha; en el celular,
+            la foto arriba. */}
+        <div className="grid gap-6 md:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] md:gap-8">
+          <section
+            aria-labelledby={`photo-${member.id}`}
+            className="flex flex-col gap-3 border-b border-line pb-6 md:border-r md:border-b-0 md:pr-8 md:pb-0"
+          >
+            <h3
+              id={`photo-${member.id}`}
+              className="text-sm font-semibold text-fg"
+            >
+              Foto de perfil
+            </h3>
+            <AvatarEditor
+              name={member.name}
+              avatarUrl={member.avatarUrl}
+              save={updateStaffAvatarAction.bind(null, member.id)}
+              remove={removeStaffAvatarAction.bind(null, member.id)}
+              idPrefix={`avatar-${member.id}`}
+            />
+          </section>
+          <section
+            aria-labelledby={`data-${member.id}`}
+            className="flex flex-col gap-3"
+          >
+            <h3
+              id={`data-${member.id}`}
+              className="text-sm font-semibold text-fg"
+            >
+              Datos de la cuenta
+            </h3>
+            <EditStaffForm
+              member={member}
+              onSuccess={() => {
+                close();
+                toast.success("Datos de la cuenta actualizados.");
+              }}
+              onCancel={close}
+            />
+          </section>
+        </div>
       </Dialog>
     </>
   );

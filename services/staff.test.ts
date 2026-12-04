@@ -20,7 +20,13 @@ const branchRepo = vi.hoisted(() => ({
 }));
 const hash = vi.hoisted(() => vi.fn(async (pw: string) => `hash(${pw})`));
 
+const media = vi.hoisted(() => ({
+  isMediaConfigured: vi.fn(() => true),
+  avatarUrl: vi.fn((publicId: string) => `signed:${publicId}`),
+}));
+
 vi.mock("@/repositories/staff-repository", () => staffRepo);
+vi.mock("@/services/media", () => media);
 vi.mock("@/repositories/branch-repository", () => branchRepo);
 vi.mock("@/lib/auth", () => ({
   auth: { $context: Promise.resolve({ password: { hash } }) },
@@ -247,8 +253,27 @@ describe("listStaff (HU-03, criterio 3)", () => {
         isActive: true,
         branchId: "b1",
         branchName: "Trujillo Centro",
+        avatarUrl: null,
       },
     ]);
+  });
+
+  it("incluye la URL firmada de la foto para editarla", async () => {
+    staffRepo.countStaff.mockResolvedValue(1);
+    staffRepo.listStaff.mockResolvedValue([
+      {
+        id: "t1",
+        name: "Luis Técnico",
+        email: "luis@cym.pe",
+        role: "TECNICO",
+        isActive: true,
+        branchId: "b1",
+        avatarPublicId: "cym/avatars/luis",
+        branch: { name: "Trujillo Centro" },
+      },
+    ]);
+    const result = await listStaff(admin, {}, 1);
+    expect(result?.items[0]?.avatarUrl).toBe("signed:cym/avatars/luis");
   });
 
   it("el administrador de sucursal no ve el listado", async () => {
