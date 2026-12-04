@@ -122,7 +122,7 @@ async function Detail({
               href={`/ordenes/${order.id}/imprimir`}
               className={buttonClassName("secondary")}
             >
-              Imprimir
+              Imprimir o PDF
             </Link>
           ) : null}
         </div>
