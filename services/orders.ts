@@ -61,6 +61,7 @@ import {
   type TransitionAction,
 } from "@/services/order-state-machine";
 import { findOfficialName } from "@/services/decolecta";
+import { previousStatus, revertCleanup } from "@/services/status-revert";
 import {
   decideWarrantyIntake,
   evaluateProductWarranty,
@@ -367,6 +368,11 @@ export type OrderDetail = {
   equipmentTypeId: string;
   /** Fecha de entrega al cliente (HU-15, criterio 2); null si no se entregó. */
   deliveredAt: Date | null;
+  /**
+   * Deshacer el último cambio de estado (solo ADMIN_GENERAL): estado al que
+   * vuelve y qué datos se limpian. null si no se puede.
+   */
+  revert: { to: OrderStatus; effect: string | null } | null;
   /** Datos de compra y vigencia (HU-16); null si no es garantía o faltan datos. */
   warranty: {
     purchaseReceipt: string;
@@ -410,6 +416,9 @@ export type OrderDetail = {
     /** Registrar datos de compra: garantía en INGRESADO_GARANTIA (HU-16). */
     showWarrantyPurchase: boolean;
     canWarrantyPurchase: boolean;
+    /** Deshacer el último cambio de estado: ADMIN_GENERAL; DEMO deshabilitado. */
+    showRevert: boolean;
+    canRevert: boolean;
   };
 };
 
@@ -427,6 +436,13 @@ export async function getOrderDetail(
   if (!canViewOrder(user, order)) return { status: "forbidden" };
 
   const isAdminView = user.role !== "TECNICO";
+  // El historial llega del más reciente al más antiguo.
+  const revertTo = isActiveStatus(order.status)
+    ? previousStatus([...order.events].reverse(), order.status)
+    : null;
+  const revertVisible =
+    revertTo !== null &&
+    (user.role === "ADMIN_GENERAL" || user.role === "DEMO");
   const canMutate = checkOrderAdminMutation(user, order.branchId) === null;
   const activeOrder = isActiveStatus(order.status);
   const media = isMediaConfigured();
@@ -465,6 +481,10 @@ export async function getOrderDetail(
       physicalNotes: order.physicalNotes,
       equipmentTypeId: order.equipmentTypeId,
       deliveredAt: order.deliveredAt,
+      revert:
+        revertVisible && revertTo
+          ? { to: revertTo, effect: revertCleanup(revertTo).effect }
+          : null,
       warranty: warrantySummary(order),
       technician: order.technician,
       createdByName: order.createdBy.name,
@@ -499,6 +519,8 @@ export async function getOrderDetail(
         showWarrantyPurchase:
           needsWarrantyPurchase(order) && (canMutate || user.role === "DEMO"),
         canWarrantyPurchase: needsWarrantyPurchase(order) && canMutate,
+        showRevert: revertVisible,
+        canRevert: revertVisible && user.role === "ADMIN_GENERAL",
       },
     },
   };
@@ -1102,4 +1124,51 @@ export async function registerWarrantyPurchase(
   });
   if (!saved) return fail(ORDER_CHANGED);
   return ok({ status: step.toStatus });
+}
+
+// ── Deshacer el último cambio de estado (solo ADMIN_GENERAL) ───
+
+export const ONLY_GENERAL_ADMIN_REVERTS =
+  "Solo el administrador general puede deshacer un cambio de estado.";
+export const REVERT_ON_FINISHED_ORDER =
+  "No se puede deshacer el estado de una orden entregada o cerrada.";
+export const NOTHING_TO_REVERT =
+  "Esta orden no tiene un cambio de estado para deshacer.";
+
+/**
+ * Deshace el último cambio de estado de una orden activa (decisión del
+ * cliente posterior a docs/): solo el ADMIN_GENERAL, con motivo obligatorio.
+ * Vuelve al estado anterior según el historial, limpia los datos que guardó
+ * el paso deshecho y lo registra como "Estado revertido".
+ */
+export async function revertOrderStatus(
+  user: SessionUser,
+  orderId: string,
+  input: { expectedStatus: OrderStatus; reason: string },
+): Promise<ActionResult<{ status: OrderStatus }>> {
+  if (user.role === "DEMO") return fail(DEMO_READ_ONLY);
+  if (user.role !== "ADMIN_GENERAL") return fail(ONLY_GENERAL_ADMIN_REVERTS);
+
+  const order = await orderRepository.findOrderForUpdate(orderId);
+  if (!order) return fail(ORDER_NOT_FOUND);
+  if (!isActiveStatus(order.status)) return fail(REVERT_ON_FINISHED_ORDER);
+  if (order.status !== input.expectedStatus) return fail(ORDER_CHANGED);
+
+  const events = await orderRepository.listStatusEvents(orderId);
+  const target = previousStatus(events, order.status);
+  if (!target) return fail(NOTHING_TO_REVERT);
+
+  const cleanup = revertCleanup(target);
+  const saved = await orderRepository.revertOrderStatus({
+    orderId,
+    actorId: user.id,
+    fromStatus: order.status,
+    toStatus: target,
+    cleanup: cleanup.data,
+    detail: [`Motivo: ${input.reason}`, cleanup.effect]
+      .filter(Boolean)
+      .join("\n"),
+  });
+  if (!saved) return fail(ORDER_CHANGED);
+  return ok({ status: target });
 }

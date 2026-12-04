@@ -14,6 +14,7 @@ import {
   orderDeliverySchema,
   orderEditSchema,
   orderNoteSchema,
+  orderRevertSchema,
   warrantyPurchaseSchema,
 } from "@/lib/schemas/order";
 import { getCurrentUser } from "@/services/auth";
@@ -23,6 +24,7 @@ import {
   deliverOrder,
   editOrderDetails,
   registerWarrantyPurchase,
+  revertOrderStatus,
 } from "@/services/orders";
 
 /** Asigna o cambia el técnico de la orden (HU-10). */
@@ -178,6 +180,35 @@ export async function registerWarrantyPurchaseAction(
   } catch (error) {
     console.error(
       `[registerWarrantyPurchaseAction] error inesperado (usuario ${user.id}):`,
+      error instanceof Error ? error.name : "desconocido",
+    );
+    return fail(UNEXPECTED_ERROR);
+  }
+  refresh();
+  return { ok: true, data: null };
+}
+
+/** Deshace el último cambio de estado (solo ADMIN_GENERAL). */
+export async function revertOrderStatusAction(
+  orderId: string,
+  _previous: ActionResult<null> | null,
+  formData: FormData,
+): Promise<ActionResult<null>> {
+  const user = await getCurrentUser();
+  if (!user) return fail(SESSION_EXPIRED);
+
+  const parsed = orderRevertSchema.safeParse({
+    expectedStatus: text(formData, "expectedStatus"),
+    reason: text(formData, "reason"),
+  });
+  if (!parsed.success) return failFromZod(parsed.error);
+
+  try {
+    const result = await revertOrderStatus(user, orderId, parsed.data);
+    if (!result.ok) return result;
+  } catch (error) {
+    console.error(
+      `[revertOrderStatusAction] error inesperado (usuario ${user.id}):`,
       error instanceof Error ? error.name : "desconocido",
     );
     return fail(UNEXPECTED_ERROR);

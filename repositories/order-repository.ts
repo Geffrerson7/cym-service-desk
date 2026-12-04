@@ -573,3 +573,53 @@ export function registerWarrantyPurchase(data: {
     return true;
   });
 }
+
+// ── Deshacer el último cambio de estado (ADMIN_GENERAL) ─────────
+
+/** Eventos del historial que cambian el estado, en orden cronológico. */
+export function listStatusEvents(orderId: string) {
+  return prisma.orderEvent.findMany({
+    where: {
+      orderId,
+      type: {
+        in: ["CREATED", "STATUS_CHANGED", "DELIVERED", "STATUS_REVERTED"],
+      },
+    },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    select: { type: true, toStatus: true },
+  });
+}
+
+/**
+ * Vuelve la orden al estado anterior solo si sigue en el estado que se leyó,
+ * limpia los datos del paso deshecho y escribe el historial en la misma
+ * transacción. false si la orden cambió.
+ */
+export function revertOrderStatus(data: {
+  orderId: string;
+  actorId: string;
+  fromStatus: OrderStatus;
+  toStatus: OrderStatus;
+  cleanup: Prisma.ServiceOrderUncheckedUpdateManyInput;
+  detail: string;
+}): Promise<boolean> {
+  return prisma.$transaction(async (tx) => {
+    const { count } = await tx.serviceOrder.updateMany({
+      where: { id: data.orderId, status: data.fromStatus },
+      data: { ...data.cleanup, status: data.toStatus },
+    });
+    if (count === 0) return false;
+
+    await tx.orderEvent.create({
+      data: {
+        orderId: data.orderId,
+        type: "STATUS_REVERTED",
+        actorId: data.actorId,
+        fromStatus: data.fromStatus,
+        toStatus: data.toStatus,
+        detail: data.detail,
+      },
+    });
+    return true;
+  });
+}
