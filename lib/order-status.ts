@@ -56,3 +56,35 @@ export const ORDER_STATUS_LIST = Object.keys(ORDER_STATUS) as OrderStatus[];
 export function orderStatusLabel(status: OrderStatus): string {
   return ORDER_STATUS[status].label;
 }
+
+// ── Vista del cliente (HU-20, punto 26 de docs/prompt-1.md) ─────
+// Etiquetas en lenguaje sencillo, con los colores del grupo del estado.
+
+export type PublicStatus =
+  "WAITING_APPROVAL" | "READY" | "DELIVERED" | "CREDIT_NOTE" | "IN_PROCESS";
+
+export const PUBLIC_STATUS: Record<PublicStatus, StatusStyle> = {
+  WAITING_APPROVAL: { label: "Esperando tu aprobación", className: AMBER },
+  READY: { label: "Listo para recojo", className: EMERALD },
+  DELIVERED: { label: "Entregado", className: ZINC },
+  CREDIT_NOTE: { label: "Cerrado con nota de crédito", className: ZINC },
+  IN_PROCESS: { label: "En proceso", className: SKY },
+};
+
+/** Estado sencillo que ve el cliente; "En proceso" en cualquier otro estado. */
+export function publicStatusOf(status: OrderStatus): PublicStatus {
+  switch (status) {
+    case "ESPERANDO_APROBACION":
+    case "ESPERANDO_APROB_STA":
+      return "WAITING_APPROVAL";
+    case "LISTO_PARA_ENTREGA":
+    case "LISTO_ENTREGA_GARANTIA":
+      return "READY";
+    case "ENTREGADO":
+      return "DELIVERED";
+    case "CERRADO_NOTA_CREDITO":
+      return "CREDIT_NOTE";
+    default:
+      return "IN_PROCESS";
+  }
+}

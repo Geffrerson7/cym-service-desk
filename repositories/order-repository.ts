@@ -294,6 +294,36 @@ export function findOrderDetail(id: string) {
   });
 }
 
+// ── Consulta del cliente por su enlace (HU-20) ──────────────────
+
+/**
+ * Lo que muestra la consulta de seguimiento y el documento del titular, que
+ * el servicio usa solo para comparar (nunca se envía al navegador).
+ */
+export function findOrderByTrackingToken(trackingToken: string) {
+  return prisma.serviceOrder.findUnique({
+    where: { trackingToken },
+    select: {
+      number: true,
+      status: true,
+      receivedAt: true,
+      brand: true,
+      model: true,
+      staSentAt: true,
+      equipmentType: { select: { name: true } },
+      customer: { select: { documentNumber: true } },
+      branch: {
+        select: {
+          name: true,
+          address: true,
+          whatsapp: true,
+          openingSchedule: true,
+        },
+      },
+    },
+  });
+}
+
 /** Lo mínimo para decidir permisos y reglas de una acción sobre la orden. */
 export function findOrderForUpdate(id: string) {
   return prisma.serviceOrder.findUnique({

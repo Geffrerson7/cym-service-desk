@@ -156,7 +156,8 @@ async function Receipt({
           <div className="flex flex-col gap-1">
             <p className="font-medium">Consulta el estado de tu equipo</p>
             <p className="text-fg-muted">
-              Escanea el código o abre este enlace desde tu celular:
+              Escanea el código o abre este enlace desde tu celular y escribe tu
+              DNI o RUC:
             </p>
             <p className="font-mono text-xs break-all">{trackingUrl}</p>
           </div>
