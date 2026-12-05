@@ -15,6 +15,7 @@ import type {
 import { type ActionResult, fail, ok } from "@/lib/action-result";
 import { validateEvidencePhotos } from "@/lib/image-validation";
 import {
+  STA_RESOLUTION_LABELS,
   type StaShipmentState,
   WARRANTY_CAUSE_LABELS,
 } from "@/lib/order-labels";
@@ -32,6 +33,7 @@ import type {
   OrderEditInput,
   OrderFilters,
   OrderStatusChangeInput,
+  StaReturnInput,
   StaShipmentInput,
   WarrantyPurchaseInput,
 } from "@/lib/schemas/order";
@@ -401,6 +403,9 @@ export type OrderDetail = {
     staName: string | null;
     sentAt: string | null;
     sentOn: string | null;
+    /** Respuesta de la marca y fecha de retorno (HU-19); null si no hay. */
+    resolution: string | null;
+    returnedOn: string | null;
   } | null;
   /** Causa de la falla que clasificó el técnico (HU-17); null si no hay. */
   warrantyCause: { label: string; reason: string | null } | null;
@@ -448,6 +453,9 @@ export type OrderDetail = {
     /** Registrar o corregir el envío a la marca (HU-18): en ENVIADO_A_STA. */
     showStaShipment: boolean;
     canStaShipment: boolean;
+    /** Registrar la respuesta de la marca (HU-19): ya enviada a la marca. */
+    showStaReturn: boolean;
+    canStaReturn: boolean;
   };
 };
 
@@ -526,6 +534,12 @@ export async function getOrderDetail(
               sentOn: order.staSentAt
                 ? formatPlainDate(dbDateToPlainDate(order.staSentAt))
                 : null,
+              resolution: order.staResolution
+                ? STA_RESOLUTION_LABELS[order.staResolution]
+                : null,
+              returnedOn: order.staReturnedAt
+                ? formatPlainDate(dbDateToPlainDate(order.staReturnedAt))
+                : null,
             }
           : null,
       warrantyCause: order.warrantyCause
@@ -579,6 +593,10 @@ export async function getOrderDetail(
           order.status === "ENVIADO_A_STA" &&
           (canMutate || user.role === "DEMO"),
         canStaShipment: order.status === "ENVIADO_A_STA" && canMutate,
+        showStaReturn:
+          staShipmentState(order) === "SENT" &&
+          (canMutate || user.role === "DEMO"),
+        canStaReturn: staShipmentState(order) === "SENT" && canMutate,
       },
     },
   };
@@ -712,6 +730,24 @@ export const STATUS_CHANGE_ON_FINISHED_ORDER =
   "No se puede cambiar el estado de una orden entregada o cerrada.";
 export const INVALID_TRANSITION =
   "Ese cambio de estado no está permitido para esta orden.";
+
+/**
+ * Acciones del cuadro con su propio flujo, que piden datos o comprobaciones
+ * adicionales: el cambio de estado genérico las rechaza para que nadie se
+ * salte esos datos enviando la acción directamente.
+ */
+const DEDICATED_FLOW_ACTIONS: ReadonlySet<TransitionAction> = new Set([
+  "ASSIGN_TECHNICIAN", // técnico de la misma sucursal (HU-10)
+  "DELIVER", // verificación de accesorios (HU-15)
+  "WARRANTY_VALID", // datos de compra y vigencia (HU-16)
+  "WARRANTY_EXPIRED",
+  "STA_WARRANTY_APPROVED", // respuesta de la marca y fecha de retorno (HU-19)
+  "STA_USER_FAULT",
+  "STA_EXTERNAL_QUOTE", // monto de la cotización externa (HU-28)
+  "STA_CREDIT_NOTE", // datos de la nota de crédito (HU-29)
+  "APPROVE_QUOTE", // el cliente desde la vista pública (HU-27)
+  "REJECT_QUOTE",
+]);
 
 /** Causa de la falla que guarda cada clasificación de garantía (HU-17). */
 const WARRANTY_CAUSE_BY_ACTION: Partial<
@@ -877,7 +913,9 @@ export async function changeOrderStatus(
   if (order.status !== input.expectedStatus) return fail(ORDER_CHANGED);
 
   const action = parseTransitionAction(input.action);
-  if (!action) return fail(INVALID_TRANSITION);
+  if (!action || DEDICATED_FLOW_ACTIONS.has(action)) {
+    return fail(INVALID_TRANSITION);
+  }
   const transition = resolveTransition(order.status, action, actor);
   if (!transition.ok) {
     return fail(
@@ -1251,6 +1289,65 @@ export async function registerStaShipment(
   });
   if (!saved) return fail(ORDER_CHANGED);
   return ok(null);
+}
+
+// ── Retorno del equipo desde la marca (HU-19) ──────────────────
+
+export const RETURN_NOT_AT_STA =
+  "Solo se registra la respuesta de la marca de una orden en “Enviado a la marca”.";
+export const RETURN_BEFORE_SHIPMENT = "Primero registra el envío a la marca.";
+
+/** Acción del cuadro para cada respuesta de la marca de la HU-19. */
+const RETURN_ACTION: Record<StaReturnInput["resolution"], TransitionAction> = {
+  WARRANTY_APPROVED: "STA_WARRANTY_APPROVED",
+  USER_FAULT: "STA_USER_FAULT",
+};
+
+/**
+ * Registra la respuesta de la marca cuando el equipo regresa (HU-19): el
+ * administrador de la sucursal de la orden o el ADMIN_GENERAL; DEMO nunca.
+ * Solo si la orden está en ENVIADO_A_STA y ya se registró el envío; la fecha
+ * de retorno no puede ser anterior a la de envío. Con "Garantía aprobada" o
+ * "Falla de usuario" la orden pasa a LISTO_ENTREGA_GARANTIA (criterio 2), y
+ * la resolución y la fecha quedan en el detalle y el historial (criterio 3).
+ * El monto de gestión por falla de usuario se cobra en la liquidación (Sprint 3).
+ */
+export async function registerStaReturn(
+  user: SessionUser,
+  orderId: string,
+  input: StaReturnInput,
+): Promise<ActionResult<{ status: OrderStatus }>> {
+  const order = await orderRepository.findOrderForShipment(orderId);
+  if (!order) return fail(ORDER_NOT_FOUND);
+  const denied = checkOrderAdminMutation(user, order.branchId);
+  if (denied) return fail(denied);
+  if (order.status !== "ENVIADO_A_STA") return fail(RETURN_NOT_AT_STA);
+  if (!order.staSentAt) return fail(RETURN_BEFORE_SHIPMENT);
+
+  const sentAt = dbDateToPlainDate(order.staSentAt);
+  if (input.returnedAt < sentAt) {
+    const error = `La fecha de retorno no puede ser anterior a la fecha de envío (${formatPlainDate(sentAt)}).`;
+    return fail(error, { returnedAt: error });
+  }
+
+  const transition = resolveTransition(
+    order.status,
+    RETURN_ACTION[input.resolution],
+    "ADMIN",
+  );
+  if (!transition.ok) return fail(RETURN_NOT_AT_STA);
+
+  const saved = await orderRepository.registerStaReturn({
+    orderId,
+    actorId: user.id,
+    expectedSentAt: order.staSentAt,
+    resolution: input.resolution,
+    returnedAt: plainDateToDbDate(input.returnedAt),
+    toStatus: transition.to,
+    detail: `${STA_RESOLUTION_LABELS[input.resolution]}. Retorno el ${formatPlainDate(input.returnedAt)}.`,
+  });
+  if (!saved) return fail(ORDER_CHANGED);
+  return ok({ status: transition.to });
 }
 
 // ── Deshacer el último cambio de estado (solo ADMIN_GENERAL) ───

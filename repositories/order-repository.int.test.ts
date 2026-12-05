@@ -646,4 +646,62 @@ suite("order-repository (Postgres)", async () => {
       repo.countOrders(scope, { shipment: "en-la-marca", status: "INGRESADO" }),
     ).resolves.toBe(0);
   });
+
+  it("registra la respuesta de la marca, cambia el estado y queda en el historial (HU-19)", async () => {
+    const order = await repo.createServiceOrder({
+      ...newOrder(randomDni()),
+      type: "WARRANTY",
+      status: "ENVIADO_A_STA",
+    });
+    const sentAt = new Date("2026-12-03T00:00:00Z");
+    await prisma.serviceOrder.update({
+      where: { id: order.id },
+      data: { staName: "Servitec", staSentAt: sentAt },
+    });
+    const data = {
+      orderId: order.id,
+      actorId: ids.admin,
+      expectedSentAt: sentAt,
+      resolution: "USER_FAULT" as const,
+      returnedAt: new Date("2026-12-10T00:00:00Z"),
+      toStatus: "LISTO_ENTREGA_GARANTIA" as const,
+      detail: "Falla de usuario. Retorno el 10/12/2026.",
+    };
+    // Con un envío distinto al que vio el administrador no se aplica.
+    await expect(
+      repo.registerStaReturn({
+        ...data,
+        expectedSentAt: new Date("2026-12-04T00:00:00Z"),
+      }),
+    ).resolves.toBe(false);
+    await expect(repo.registerStaReturn(data)).resolves.toBe(true);
+    // Ya no está en ENVIADO_A_STA: la segunda vez no se aplica.
+    await expect(repo.registerStaReturn(data)).resolves.toBe(false);
+
+    const saved = await prisma.serviceOrder.findUniqueOrThrow({
+      where: { id: order.id },
+      select: { status: true, staResolution: true, staReturnedAt: true },
+    });
+    expect(saved).toEqual({
+      status: "LISTO_ENTREGA_GARANTIA",
+      staResolution: "USER_FAULT",
+      staReturnedAt: new Date("2026-12-10T00:00:00Z"),
+    });
+    const events = await repo.listStatusEvents(order.id);
+    expect(events.at(-1)).toMatchObject({
+      type: "STA_RESOLVED",
+      toStatus: "LISTO_ENTREGA_GARANTIA",
+    });
+    const resolved = await prisma.orderEvent.findMany({
+      where: { orderId: order.id, type: "STA_RESOLVED" },
+    });
+    expect(resolved).toEqual([
+      expect.objectContaining({
+        actorId: ids.admin,
+        fromStatus: "ENVIADO_A_STA",
+        toStatus: "LISTO_ENTREGA_GARANTIA",
+        detail: "Falla de usuario. Retorno el 10/12/2026.",
+      }),
+    ]);
+  });
 });

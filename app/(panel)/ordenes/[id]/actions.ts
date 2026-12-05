@@ -15,6 +15,7 @@ import {
   orderEditSchema,
   orderNoteSchema,
   orderRevertSchema,
+  staReturnSchema,
   staShipmentSchema,
   warrantyPurchaseSchema,
 } from "@/lib/schemas/order";
@@ -24,6 +25,7 @@ import {
   assignTechnician,
   deliverOrder,
   editOrderDetails,
+  registerStaReturn,
   registerStaShipment,
   registerWarrantyPurchase,
   revertOrderStatus,
@@ -211,6 +213,35 @@ export async function registerStaShipmentAction(
   } catch (error) {
     console.error(
       `[registerStaShipmentAction] error inesperado (usuario ${user.id}):`,
+      error instanceof Error ? error.name : "desconocido",
+    );
+    return fail(UNEXPECTED_ERROR);
+  }
+  refresh();
+  return { ok: true, data: null };
+}
+
+/** Registra la respuesta de la marca y el retorno del equipo (HU-19). */
+export async function registerStaReturnAction(
+  orderId: string,
+  _previous: ActionResult<null> | null,
+  formData: FormData,
+): Promise<ActionResult<null>> {
+  const user = await getCurrentUser();
+  if (!user) return fail(SESSION_EXPIRED);
+
+  const parsed = staReturnSchema.safeParse({
+    resolution: text(formData, "resolution"),
+    returnedAt: text(formData, "returnedAt"),
+  });
+  if (!parsed.success) return failFromZod(parsed.error);
+
+  try {
+    const result = await registerStaReturn(user, orderId, parsed.data);
+    if (!result.ok) return result;
+  } catch (error) {
+    console.error(
+      `[registerStaReturnAction] error inesperado (usuario ${user.id}):`,
       error instanceof Error ? error.name : "desconocido",
     );
     return fail(UNEXPECTED_ERROR);

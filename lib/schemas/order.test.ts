@@ -11,6 +11,7 @@ import {
   orderEditSchema,
   orderNoteSchema,
   orderStatusChangeSchema,
+  staReturnSchema,
   staShipmentSchema,
   warrantyPurchaseSchema,
 } from "./order";
@@ -445,5 +446,35 @@ describe("envío a la marca (HU-18)", () => {
     expect(orderFiltersSchema.parse({ shipment: "otra" }).shipment).toBe(
       undefined,
     );
+  });
+});
+
+describe("respuesta de la marca (HU-19)", () => {
+  it("pide la resolución (solo las dos de la HU-19) y la fecha de retorno", () => {
+    const result = staReturnSchema.safeParse({
+      resolution: "CREDIT_NOTE",
+      returnedAt: "",
+    });
+    expect(result.success).toBe(false);
+    if (result.success) return;
+    expect(fieldErrorsFromZod(result.error)).toEqual({
+      resolution: "Elige la respuesta de la marca.",
+      returnedAt: "Escribe la fecha de retorno.",
+    });
+  });
+
+  it("la fecha de retorno no puede ser posterior a hoy en Lima", () => {
+    vi.useFakeTimers();
+    // 23:30 del 04/12 en Lima = 05/12 en UTC.
+    vi.setSystemTime(new Date("2026-12-05T04:30:00Z"));
+    try {
+      const parse = (returnedAt: string) =>
+        staReturnSchema.safeParse({ resolution: "USER_FAULT", returnedAt })
+          .success;
+      expect(parse("2026-12-04")).toBe(true);
+      expect(parse("2026-12-05")).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

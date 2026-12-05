@@ -284,6 +284,33 @@ export const staShipmentSchema = z.object({
 
 export type StaShipmentInput = z.infer<typeof staShipmentSchema>;
 
+/** Respuestas de la marca que deja la orden lista para entrega (HU-19). */
+export const STA_RETURN_RESOLUTIONS = [
+  "WARRANTY_APPROVED",
+  "USER_FAULT",
+] as const;
+
+/**
+ * Retorno del equipo desde la marca (HU-19): la resolución y la fecha de
+ * retorno, obligatorias. La fecha no puede ser futura; que no sea anterior al
+ * envío lo comprueba el servidor con la orden.
+ */
+export const staReturnSchema = z.object({
+  resolution: z.enum(STA_RETURN_RESOLUTIONS, {
+    error: "Elige la respuesta de la marca.",
+  }),
+  returnedAt: z
+    .string({ error: "Escribe la fecha de retorno." })
+    .trim()
+    .min(1, { error: "Escribe la fecha de retorno." })
+    .refine(isPlainDate, { error: "Escribe una fecha válida." })
+    .refine((date) => date <= todayInLima(), {
+      error: "La fecha de retorno no puede ser posterior a hoy.",
+    }),
+});
+
+export type StaReturnInput = z.infer<typeof staReturnSchema>;
+
 export const ACCESSORIES_NOT_CHECKED =
   "Confirma que verificaste el equipo y los accesorios con el cliente.";
 
