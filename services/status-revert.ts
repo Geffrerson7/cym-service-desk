@@ -25,6 +25,7 @@ export function previousStatus(
       case "CREATED":
       case "STATUS_CHANGED":
       case "DELIVERED":
+      case "STA_RESOLVED":
         if (event.toStatus) path.push(event.toStatus);
         break;
       case "STATUS_REVERTED":
@@ -49,6 +50,8 @@ export type RevertCleanup = {
   warrantyCauseReason?: null;
   staName?: null;
   staSentAt?: null;
+  staResolution?: null;
+  staReturnedAt?: null;
 };
 
 /**
@@ -58,6 +61,7 @@ export type RevertCleanup = {
  * - INGRESADO_GARANTIA: los datos de compra y la excepción (HU-16).
  * - EVALUACION_GARANTIA: la causa de la falla (clasificación, HU-17) y, si
  *   se registró, el envío a la marca (HU-18).
+ * - ENVIADO_A_STA: la respuesta de la marca y la fecha de retorno (HU-19).
  */
 export function revertCleanup(target: OrderStatus): {
   data: RevertCleanup;
@@ -90,6 +94,11 @@ export function revertCleanup(target: OrderStatus): {
         },
         effect:
           "Se borran la clasificación de la causa de la falla y, si se registró, el envío a la marca.",
+      };
+    case "ENVIADO_A_STA":
+      return {
+        data: { staResolution: null, staReturnedAt: null },
+        effect: "Se borran la respuesta de la marca y la fecha de retorno.",
       };
     default:
       return { data: {}, effect: null };

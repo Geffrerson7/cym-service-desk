@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import { OrderStatus } from "@/generated/prisma/enums";
-import { WARRANTY_CAUSE_LABELS } from "@/lib/order-labels";
+import {
+  STA_RESOLUTION_LABELS,
+  WARRANTY_CAUSE_LABELS,
+} from "@/lib/order-labels";
 import {
   actorForRole,
   getAvailableActions,
@@ -287,5 +290,20 @@ describe("causa de la falla en garantía (HU-17)", () => {
       (t) => t.label,
     );
     expect(labels).toEqual(Object.values(WARRANTY_CAUSE_LABELS));
+  });
+});
+
+describe("respuesta de la marca (HU-19)", () => {
+  it("las etiquetas de la resolución son las opciones del cuadro", () => {
+    const labels = new Map(
+      getAvailableActions("ENVIADO_A_STA", "ADMIN").map((t) => [
+        t.action,
+        t.label,
+      ]),
+    );
+    expect(labels.get("STA_WARRANTY_APPROVED")).toBe(
+      STA_RESOLUTION_LABELS.WARRANTY_APPROVED,
+    );
+    expect(labels.get("STA_USER_FAULT")).toBe(STA_RESOLUTION_LABELS.USER_FAULT);
   });
 });

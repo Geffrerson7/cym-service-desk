@@ -42,6 +42,17 @@ export function CopyIcon({ className }: IconProps) {
   );
 }
 
+/** Recibir de vuelta (bandeja con flecha hacia abajo) */
+export function InboxIcon({ className }: IconProps) {
+  return (
+    <svg className={className} {...svgProps}>
+      <path d="M12 3v10" />
+      <path d="m8 9 4 4 4-4" />
+      <path d="M3 14h5l1.5 3h5L16 14h5v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+    </svg>
+  );
+}
+
 /** Desactivar */
 export function BanIcon({ className }: IconProps) {
   return (

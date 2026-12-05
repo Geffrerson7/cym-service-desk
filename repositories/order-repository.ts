@@ -6,6 +6,7 @@ import type {
   OrderStatus,
   OrderType,
   PhysicalCondition,
+  StaResolution,
   WarrantyCause,
 } from "@/generated/prisma/enums";
 import { formatOrderNumber } from "@/lib/order-number";
@@ -251,6 +252,8 @@ export function findOrderDetail(id: string) {
       warrantyCauseReason: true,
       staName: true,
       staSentAt: true,
+      staResolution: true,
+      staReturnedAt: true,
       branch: {
         select: {
           name: true,
@@ -650,6 +653,51 @@ export function registerStaShipment(data: {
   });
 }
 
+/**
+ * Registra la respuesta de la marca y el retorno del equipo (HU-19) solo si la
+ * orden sigue en ENVIADO_A_STA con el envío que vio el administrador: cambia
+ * el estado y guarda la resolución y la fecha. El historial (STA_RESOLVED, con
+ * los estados anterior y nuevo) va en la misma transacción. false si la orden
+ * cambió.
+ */
+export function registerStaReturn(data: {
+  orderId: string;
+  actorId: string;
+  expectedSentAt: Date;
+  resolution: StaResolution;
+  returnedAt: Date;
+  toStatus: OrderStatus;
+  detail: string;
+}): Promise<boolean> {
+  return prisma.$transaction(async (tx) => {
+    const { count } = await tx.serviceOrder.updateMany({
+      where: {
+        id: data.orderId,
+        status: "ENVIADO_A_STA",
+        staSentAt: data.expectedSentAt,
+      },
+      data: {
+        status: data.toStatus,
+        staResolution: data.resolution,
+        staReturnedAt: data.returnedAt,
+      },
+    });
+    if (count === 0) return false;
+
+    await tx.orderEvent.create({
+      data: {
+        orderId: data.orderId,
+        type: "STA_RESOLVED",
+        actorId: data.actorId,
+        fromStatus: "ENVIADO_A_STA",
+        toStatus: data.toStatus,
+        detail: data.detail,
+      },
+    });
+    return true;
+  });
+}
+
 // ── Deshacer el último cambio de estado (ADMIN_GENERAL) ─────────
 
 /** Eventos del historial que cambian el estado, en orden cronológico. */
@@ -658,7 +706,13 @@ export function listStatusEvents(orderId: string) {
     where: {
       orderId,
       type: {
-        in: ["CREATED", "STATUS_CHANGED", "DELIVERED", "STATUS_REVERTED"],
+        in: [
+          "CREATED",
+          "STATUS_CHANGED",
+          "DELIVERED",
+          "STA_RESOLVED",
+          "STATUS_REVERTED",
+        ],
       },
     },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],

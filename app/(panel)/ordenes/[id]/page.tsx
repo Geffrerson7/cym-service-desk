@@ -38,6 +38,7 @@ import { NoteForm } from "./note-form";
 import { OrderHistory } from "./order-history";
 import { PhotoGallery } from "./photo-gallery";
 import { RevertStatusButton } from "./revert-status-button";
+import { StaReturnButton } from "./sta-return-button";
 import { StaShipmentButton } from "./sta-shipment-button";
 import { WarrantyPurchaseButton } from "./warranty-purchase-button";
 
@@ -381,7 +382,7 @@ function BackLink({ href }: { href: string }) {
   );
 }
 
-/** Envío al servicio técnico autorizado de la marca (HU-18). */
+/** Envío al servicio técnico autorizado de la marca (HU-18) y su respuesta (HU-19). */
 function StaShipmentPanel({
   order,
   shipment,
@@ -413,14 +414,32 @@ function StaShipmentPanel({
           salga a la marca.
         </p>
       )}
-      {order.permissions.showStaShipment ? (
-        <StaShipmentButton
-          orderId={order.id}
-          orderNumber={order.number}
-          intakeDate={toLimaPlainDate(order.receivedAt)}
-          current={registered}
-          disabled={!order.permissions.canStaShipment}
-        />
+      {shipment.resolution ? (
+        <dl className="flex flex-col gap-3 border-t border-line pt-4">
+          <Field label="Respuesta de la marca">{shipment.resolution}</Field>
+          <Field label="Fecha de retorno">{shipment.returnedOn}</Field>
+        </dl>
+      ) : null}
+      {order.permissions.showStaShipment || order.permissions.showStaReturn ? (
+        <div className="flex flex-wrap gap-3">
+          {order.permissions.showStaReturn && registered ? (
+            <StaReturnButton
+              orderId={order.id}
+              orderNumber={order.number}
+              sentAt={registered.sentAt}
+              disabled={!order.permissions.canStaReturn}
+            />
+          ) : null}
+          {order.permissions.showStaShipment ? (
+            <StaShipmentButton
+              orderId={order.id}
+              orderNumber={order.number}
+              intakeDate={toLimaPlainDate(order.receivedAt)}
+              current={registered}
+              disabled={!order.permissions.canStaShipment}
+            />
+          ) : null}
+        </div>
       ) : null}
     </Panel>
   );

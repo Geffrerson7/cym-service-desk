@@ -6,6 +6,7 @@ import type {
   OrderEventType,
   OrderType,
   PhysicalCondition,
+  StaResolution,
   WarrantyCause,
 } from "@/generated/prisma/enums";
 
@@ -48,6 +49,14 @@ export const STA_SHIPMENT_LABELS = {
 } as const;
 
 export type StaShipmentState = keyof typeof STA_SHIPMENT_LABELS;
+
+/** Respuesta de la marca (HU-19), igual que las opciones del cuadro. */
+export const STA_RESOLUTION_LABELS: Record<StaResolution, string> = {
+  WARRANTY_APPROVED: "Garantía aprobada (reparado o cambiado)",
+  USER_FAULT: "Falla de usuario",
+  EXTERNAL_QUOTE: "Cotización externa",
+  CREDIT_NOTE: "Nota de crédito",
+};
 
 /** "Cargador, Mouse, Otros: funda" o "Sin accesorios" (HU-07, criterio 3). */
 export function describeAccessories(

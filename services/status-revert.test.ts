@@ -51,6 +51,21 @@ describe("previousStatus (deshacer el último cambio de estado)", () => {
     ).toBe("INGRESADO_GARANTIA");
   });
 
+  it("la respuesta de la marca cuenta como cambio de estado (HU-19)", () => {
+    expect(
+      previousStatus(
+        [
+          { type: "CREATED", toStatus: "INGRESADO_GARANTIA" },
+          { type: "STATUS_CHANGED", toStatus: "EVALUACION_GARANTIA" },
+          { type: "STATUS_CHANGED", toStatus: "ENVIADO_A_STA" },
+          { type: "STA_SENT", toStatus: null },
+          { type: "STA_RESOLVED", toStatus: "LISTO_ENTREGA_GARANTIA" },
+        ],
+        "LISTO_ENTREGA_GARANTIA",
+      ),
+    ).toBe("ENVIADO_A_STA");
+  });
+
   it("sin cambios o con un historial que no coincide, no hay nada que deshacer", () => {
     expect(
       previousStatus([{ type: "CREATED", toStatus: "INGRESADO" }], "INGRESADO"),
@@ -81,6 +96,10 @@ describe("revertCleanup", () => {
       warrantyCauseReason: null,
       staName: null,
       staSentAt: null,
+    });
+    expect(revertCleanup("ENVIADO_A_STA").data).toEqual({
+      staResolution: null,
+      staReturnedAt: null,
     });
     expect(revertCleanup("EN_DIAGNOSTICO")).toEqual({ data: {}, effect: null });
   });
