@@ -346,6 +346,9 @@ async function TrackingPanel({ trackingPath }: { trackingPath: string }) {
         dangerouslySetInnerHTML={{ __html: svg }}
       />
       <p className="text-sm break-all text-fg-muted">{url}</p>
+      <p className="text-sm text-fg-muted">
+        Para ver el estado, el cliente escribe el DNI o RUC del titular.
+      </p>
       <CopyLinkButton url={url} />
     </Panel>
   );

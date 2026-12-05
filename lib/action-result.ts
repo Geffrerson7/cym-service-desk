@@ -28,6 +28,9 @@ export const UNEXPECTED_ERROR =
   "Ocurrió un error inesperado. Inténtalo de nuevo.";
 export const SESSION_EXPIRED = "Tu sesión expiró. Vuelve a iniciar sesión.";
 export const INVALID_FORM = "Revisa los campos marcados.";
+/** Límite de intentos superado (inicio de sesión y consulta de seguimiento). */
+export const TOO_MANY_ATTEMPTS =
+  "Demasiados intentos. Espera unos minutos e inténtalo de nuevo.";
 
 /** Convierte un error de Zod en un resultado con el primer mensaje de cada campo. */
 export function failFromZod<T = never>(error: z.ZodError): ActionResult<T> {

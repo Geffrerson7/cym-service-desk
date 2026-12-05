@@ -77,7 +77,7 @@ Monolito modular en 3 capas, en la raíz del proyecto (sin carpeta `src/`):
 
 ### Rutas (App Router)
 Las URLs van en **español** (son texto visible); las carpetas que no son URL (grupos, componentes, código) siguen en inglés.
-- `app/(auth)/login` (vitrina); `app/(panel)/…` (zona privada con su layout): `ordenes`, `ordenes/[id]`, `ordenes/[id]/imprimir`, `clientes`, `configuracion` (sucursales, personal, tarifas y marca); `app/seguimiento/[token]` (consulta pública, vitrina); `app/api/…` (autenticadas con JWT).
+- `app/(auth)/login` (vitrina); `app/(panel)/…` (zona privada con su layout): `ordenes`, `ordenes/[id]`, `ordenes/[id]/imprimir`, `clientes`, `configuracion` (sucursales, personal, tarifas y marca); `app/seguimiento/[token]` (consulta del cliente con enlace + DNI o RUC, vitrina); `app/api/…` (autenticadas con JWT).
 - `proxy.ts` solo redirige a `/login` si no hay cookie de sesión; **no** es una barrera de seguridad. Los permisos se validan siempre en `services/`.
 
 ### Resultado de Server Actions y errores
@@ -110,7 +110,7 @@ Solo en el servidor; nunca con prefijo `NEXT_PUBLIC_` ni enviadas al navegador. 
 - **Desactivar una cuenta** revoca todas sus sesiones, para que la caché en cookie no la mantenga activa.
 - **Caché:** con `cacheComponents` activado, nunca uses `"use cache"` en datos que dependan del usuario, del rol, de la sucursal ni del token público.
 - **Mínima exposición:** el servidor decide pantallas y opciones según el rol y envía a los Client Components solo los datos que van a mostrar. La interfaz sí muestra el nombre, el rol y la sucursal del propio usuario.
-- **Límite de intentos:** el rate limit de Better Auth **no se aplica** a las llamadas `auth.api` desde el servidor, y en Vercel la memoria no se comparte entre instancias. Por eso el inicio de sesión y aprobar o rechazar por token público limitan los intentos en `services/`, con un contador en una tabla de PostgreSQL (por IP y por correo o token, con ventana de tiempo), sin librerías nuevas. Al superar el límite: "Demasiados intentos. Espera unos minutos e inténtalo de nuevo.".
+- **Límite de intentos:** el rate limit de Better Auth **no se aplica** a las llamadas `auth.api` desde el servidor, y en Vercel la memoria no se comparte entre instancias. Por eso el inicio de sesión, la verificación del DNI o RUC en la consulta de seguimiento y aprobar o rechazar por token público limitan los intentos en `services/`, con un contador en una tabla de PostgreSQL (por IP y por correo o token, con ventana de tiempo), sin librerías nuevas. Al superar el límite: "Demasiados intentos. Espera unos minutos e inténtalo de nuevo.".
 - **URLs firmadas de Cloudinary:** se generan en el servidor en cada render (`services/media.ts`), con `type: "authenticated"` y `sign_url: true`; la firma cubre la transformación, así que nadie puede pedir otra versión de la imagen. Con el plan gratuito **no vencen** (vencer exige token auth, de pago; `private_download_url` sí vence, pero Cloudinary no lo recomienda para mostrar imágenes en páginas). Por eso nunca se guardan en la base: solo el `public_id`. Las fotos de perfil (`avatarPublicId`) siguen las mismas reglas que las evidencias: JPEG, PNG o WebP verificados por bytes y hasta 2 MB.
 
 ## Roles y permisos
@@ -137,8 +137,9 @@ Enum `Role`: `ADMIN_GENERAL`, `ADMIN_SUCURSAL`, `TECNICO`, `DEMO`. El **cliente 
 - **Tarifas:** un único registro global (diagnóstico mínimo, monto de gestión, días de garantía de servicio) que solo edita el `ADMIN_GENERAL`. **Ajuste por orden** (decisión del cliente, posterior a `docs/`): en una orden, el `ADMIN_SUCURSAL` de su sucursal o el `ADMIN_GENERAL` puede cambiar el monto de diagnóstico o de gestión **solo de esa orden** (`diagnosisFeeOverride`, `managementFeeOverride`; S/ 0 exonera), con motivo obligatorio que queda en el historial (`TARIFF_ADJUSTED`). No son tarifas por sucursal (siguen fuera del alcance).
 - **Liquidación:** se calcula siempre en el servidor según la tabla del punto 24 de `docs/prompt-1.md`, con las tarifas de la orden (`resolveOrderTariffs`); nunca se acepta un monto calculado en el navegador. El trabajo de descarte lo registra el técnico con un precio mayor a S/ 0.
 
-## Consulta pública del cliente
+## Consulta del cliente (seguimiento)
 - La ruta usa un token largo y criptográficamente aleatorio (por ejemplo `crypto.randomUUID()` o cuid2), único por orden y distinto del número de orden. Nunca uses el correlativo en la URL.
+- **El enlace solo no basta** (decisión del cliente, posterior a `docs/`): antes de mostrar cualquier dato se pide el DNI o RUC del titular (`services/tracking.ts`), con límite de intentos por token y por IP. Al coincidir, el servidor pone una cookie `httpOnly` firmada con HMAC (`lib/tracking-access.ts`, secreto `BETTER_AUTH_SECRET`), limitada a la ruta de ese token y con vencimiento dentro del valor firmado (12 horas). Toda acción del cliente (como aprobar o rechazar una cotización) verifica esa cookie en el servidor. La página no se indexa y no envía `Referer`.
 - Muestra solo: estado en lenguaje sencillo (punto 26 de `docs/prompt-1.md`), equipo, cotización vigente, monto a pagar y datos de la sucursal actual. Nunca muestra fotos, DNI, notas internas, historial interno ni datos del personal.
 - Aprobar o rechazar una cotización solo se permite si la orden está en `ESPERANDO_APROBACION` o `ESPERANDO_APROB_STA`. La acción es idempotente (no se puede aprobar dos veces), se valida con Zod y queda en el historial.
 

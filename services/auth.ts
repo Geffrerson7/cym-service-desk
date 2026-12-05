@@ -7,7 +7,12 @@ import { redirect } from "next/navigation";
 import { cache } from "react";
 
 import type { Role } from "@/generated/prisma/enums";
-import { type ActionResult, fail, ok } from "@/lib/action-result";
+import {
+  type ActionResult,
+  fail,
+  ok,
+  TOO_MANY_ATTEMPTS,
+} from "@/lib/action-result";
 import { auth } from "@/lib/auth";
 import { getClientIp } from "@/lib/request";
 import type { LoginInput } from "@/lib/schemas/auth";
@@ -22,8 +27,7 @@ import {
 import { avatarUrl, isMediaConfigured } from "@/services/media";
 
 export const INVALID_CREDENTIALS = "Usuario o contraseña incorrectos";
-export const TOO_MANY_ATTEMPTS =
-  "Demasiados intentos. Espera unos minutos e inténtalo de nuevo.";
+export { TOO_MANY_ATTEMPTS };
 
 const LOGIN_WINDOW_SECONDS = 15 * 60;
 /** Intentos por correo en la ventana (se reinicia al entrar bien). */
