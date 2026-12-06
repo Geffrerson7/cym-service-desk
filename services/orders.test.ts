@@ -24,6 +24,7 @@ const orderRepo = vi.hoisted(() => ({
   registerStaReturn: vi.fn(),
   listStatusEvents: vi.fn(),
   revertOrderStatus: vi.fn(),
+  transferOrder: vi.fn(),
 }));
 const branchRepo = vi.hoisted(() => ({
   findBranchById: vi.fn(),
@@ -90,6 +91,11 @@ const {
   registerStaReturn,
   RETURN_BEFORE_SHIPMENT,
   RETURN_NOT_AT_STA,
+  transferOrder,
+  listTransferDestinations,
+  TRANSFER_BRANCH_INACTIVE,
+  TRANSFER_ON_FINISHED_ORDER,
+  TRANSFER_SAME_BRANCH,
 } = await import("@/services/orders");
 
 const general: SessionUser = {
@@ -578,6 +584,9 @@ describe("getOrderDetail (HU-09)", () => {
       canStaShipment: false,
       showStaReturn: false,
       canStaReturn: false,
+      // HU-24: orden activa de su sucursal.
+      showTransfer: true,
+      canTransfer: true,
     });
   });
 
@@ -679,6 +688,8 @@ describe("getOrderDetail (HU-09)", () => {
       canStaShipment: false,
       showStaReturn: false,
       canStaReturn: false,
+      showTransfer: true,
+      canTransfer: false,
     });
 
     orderRepo.findOrderDetail.mockResolvedValue({
@@ -688,6 +699,8 @@ describe("getOrderDetail (HU-09)", () => {
     const delivered = await getOrderDetail(general, "o1");
     if (delivered.status !== "ok") throw new Error("se esperaba ok");
     expect(delivered.order.permissions.showAssign).toBe(false);
+    // HU-24, criterio 1: no se transfiere una orden entregada.
+    expect(delivered.order.permissions.showTransfer).toBe(false);
   });
 });
 
@@ -2266,5 +2279,170 @@ describe("registerStaReturn (HU-19)", () => {
         returnedAt: "2026-12-10",
       }),
     ).resolves.toEqual({ ok: false, error: ORDER_CHANGED });
+  });
+});
+
+describe("transferOrder (HU-24)", () => {
+  const order = {
+    id: "o1",
+    number: "TRU-000001",
+    status: "EN_DIAGNOSTICO",
+    branchId: "b1",
+    technicianId: "t1",
+    technician: { name: "Luis Técnico" },
+    branch: { name: "Trujillo Centro" },
+  };
+  const chimbote = { id: "b2", name: "Chimbote", isActive: true };
+  const input = { toBranchId: "b2", reason: "Allí está el especialista." };
+
+  beforeEach(() => {
+    orderRepo.findOrderForUpdate.mockResolvedValue(order);
+    branchRepo.findBranchById.mockResolvedValue(chimbote);
+    orderRepo.transferOrder.mockResolvedValue("ok");
+  });
+
+  it("pasa la orden a la sucursal de destino y lo registra con origen, destino y motivo (criterios 2 a 4)", async () => {
+    await expect(transferOrder(branchAdmin, "o1", input)).resolves.toEqual({
+      ok: true,
+      data: { branchName: "Chimbote", stillVisible: false },
+    });
+    expect(orderRepo.transferOrder).toHaveBeenCalledWith({
+      orderId: "o1",
+      actorId: "recepcion",
+      expected: {
+        branchId: "b1",
+        status: "EN_DIAGNOSTICO",
+        technicianId: "t1",
+      },
+      toBranchId: "b2",
+      detail: [
+        "De Trujillo Centro a Chimbote.",
+        "Se quitó la asignación de Luis Técnico.",
+        "Motivo: Allí está el especialista.",
+      ].join("\n"),
+    });
+  });
+
+  it("sin técnico asignado, el historial no menciona la asignación", async () => {
+    orderRepo.findOrderForUpdate.mockResolvedValue({
+      ...order,
+      technicianId: null,
+      technician: null,
+    });
+    await transferOrder(general, "o1", input);
+    expect(orderRepo.transferOrder).toHaveBeenCalledWith(
+      expect.objectContaining({
+        detail:
+          "De Trujillo Centro a Chimbote.\nMotivo: Allí está el especialista.",
+      }),
+    );
+  });
+
+  it("el administrador general sigue viendo la orden transferida", async () => {
+    const result = await transferOrder(general, "o1", input);
+    expect(result).toEqual({
+      ok: true,
+      data: { branchName: "Chimbote", stillVisible: true },
+    });
+  });
+
+  it("el administrador de otra sucursal no puede transferirla", async () => {
+    await expect(
+      transferOrder({ ...branchAdmin, branchId: "b9" }, "o1", input),
+    ).resolves.toEqual({ ok: false, error: FORBIDDEN });
+    expect(orderRepo.transferOrder).not.toHaveBeenCalled();
+  });
+
+  it("la cuenta demo es de solo lectura", async () => {
+    await expect(transferOrder(demo, "o1", input)).resolves.toEqual({
+      ok: false,
+      error: DEMO_READ_ONLY,
+    });
+    expect(orderRepo.transferOrder).not.toHaveBeenCalled();
+  });
+
+  it("el técnico no puede transferir", async () => {
+    await expect(transferOrder(technician, "o1", input)).resolves.toEqual({
+      ok: false,
+      error: FORBIDDEN,
+    });
+  });
+
+  it.each(["ENTREGADO", "CERRADO_NOTA_CREDITO"])(
+    "no transfiere una orden en %s",
+    async (status) => {
+      orderRepo.findOrderForUpdate.mockResolvedValue({ ...order, status });
+      await expect(transferOrder(general, "o1", input)).resolves.toEqual({
+        ok: false,
+        error: TRANSFER_ON_FINISHED_ORDER,
+      });
+      expect(orderRepo.transferOrder).not.toHaveBeenCalled();
+    },
+  );
+
+  it("no transfiere a la misma sucursal", async () => {
+    await expect(
+      transferOrder(general, "o1", { ...input, toBranchId: "b1" }),
+    ).resolves.toEqual({
+      ok: false,
+      error: TRANSFER_SAME_BRANCH,
+      fieldErrors: { toBranchId: TRANSFER_SAME_BRANCH },
+    });
+  });
+
+  it("no transfiere a una sucursal desactivada o inexistente", async () => {
+    branchRepo.findBranchById.mockResolvedValue({
+      ...chimbote,
+      isActive: false,
+    });
+    await expect(transferOrder(general, "o1", input)).resolves.toMatchObject({
+      ok: false,
+      error: TRANSFER_BRANCH_INACTIVE,
+    });
+    branchRepo.findBranchById.mockResolvedValue(null);
+    await expect(transferOrder(general, "o1", input)).resolves.toMatchObject({
+      ok: false,
+      error: TRANSFER_BRANCH_INACTIVE,
+    });
+    expect(orderRepo.transferOrder).not.toHaveBeenCalled();
+  });
+
+  it("si la desactivan mientras tanto o la orden cambió, avisa", async () => {
+    orderRepo.transferOrder.mockResolvedValue("branch_inactive");
+    await expect(transferOrder(general, "o1", input)).resolves.toMatchObject({
+      ok: false,
+      error: TRANSFER_BRANCH_INACTIVE,
+    });
+    orderRepo.transferOrder.mockResolvedValue("changed");
+    await expect(transferOrder(general, "o1", input)).resolves.toEqual({
+      ok: false,
+      error: ORDER_CHANGED,
+    });
+  });
+});
+
+describe("listTransferDestinations (HU-24, criterio 1)", () => {
+  beforeEach(() => {
+    branchRepo.listBranchOptions.mockResolvedValue([
+      { id: "b1", name: "Trujillo Centro", isActive: true },
+      { id: "b2", name: "Chimbote", isActive: true },
+      { id: "b3", name: "Piura", isActive: false },
+    ]);
+  });
+
+  it("solo sucursales activas distintas de la actual", async () => {
+    await expect(listTransferDestinations(branchAdmin, "b1")).resolves.toEqual([
+      { id: "b2", name: "Chimbote" },
+    ]);
+  });
+
+  it("demo las ve (botón deshabilitado); el técnico y otra sucursal no", async () => {
+    await expect(listTransferDestinations(demo, "b1")).resolves.toHaveLength(1);
+    await expect(
+      listTransferDestinations(technician, "b1"),
+    ).resolves.toBeNull();
+    await expect(
+      listTransferDestinations({ ...branchAdmin, branchId: "b9" }, "b1"),
+    ).resolves.toBeNull();
   });
 });

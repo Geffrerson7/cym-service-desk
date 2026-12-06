@@ -704,4 +704,101 @@ suite("order-repository (Postgres)", async () => {
       }),
     ]);
   });
+
+  it("transfiere la orden sin técnico y conserva número, estado y token (HU-24)", async () => {
+    const order = await repo.createServiceOrder(newOrder(randomDni()));
+    await repo.assignTechnician({
+      orderId: order.id,
+      actorId: ids.admin,
+      expected: { status: "INGRESADO", technicianId: null },
+      technicianId: ids.technician,
+      toStatus: "EN_DIAGNOSTICO",
+      detail: "Técnico asignado: Técnico Prueba.",
+      statusDetail: "Cambio automático al asignar el técnico.",
+    });
+    const before = await prisma.serviceOrder.findUniqueOrThrow({
+      where: { id: order.id },
+      select: { number: true, trackingToken: true },
+    });
+    const suffix = randomUUID().slice(0, 8);
+    const [destination, inactive] = await Promise.all([
+      prisma.branch.create({
+        data: {
+          name: `Destino ${suffix}`,
+          prefix: `${prefix.slice(0, 2)}${letters[(letters.indexOf(prefix[2] ?? "A") + 1) % 26]}`,
+          address: "—",
+          whatsapp: "900000001",
+        },
+      }),
+      prisma.branch.create({
+        data: {
+          name: `Inactiva ${suffix}`,
+          prefix: `${prefix.slice(0, 2)}${letters[(letters.indexOf(prefix[2] ?? "A") + 2) % 26]}`,
+          address: "—",
+          whatsapp: "900000002",
+          isActive: false,
+        },
+      }),
+    ]);
+
+    try {
+      const transfer = {
+        orderId: order.id,
+        actorId: ids.admin,
+        expected: {
+          branchId: ids.branch,
+          status: "EN_DIAGNOSTICO" as const,
+          technicianId: ids.technician,
+        },
+        toBranchId: destination.id,
+        detail: "De origen a destino.\nMotivo: técnico especialista.",
+      };
+      await expect(
+        repo.transferOrder({ ...transfer, toBranchId: inactive.id }),
+      ).resolves.toBe("branch_inactive");
+      await expect(
+        repo.transferOrder({
+          ...transfer,
+          expected: { ...transfer.expected, technicianId: null },
+        }),
+      ).resolves.toBe("changed");
+      await expect(repo.transferOrder(transfer)).resolves.toBe("ok");
+      // Con los datos ya viejos no se vuelve a aplicar.
+      await expect(repo.transferOrder(transfer)).resolves.toBe("changed");
+
+      const saved = await prisma.serviceOrder.findUniqueOrThrow({
+        where: { id: order.id },
+        select: {
+          number: true,
+          trackingToken: true,
+          status: true,
+          branchId: true,
+          technicianId: true,
+        },
+      });
+      expect(saved).toEqual({
+        ...before,
+        status: "EN_DIAGNOSTICO",
+        branchId: destination.id,
+        technicianId: null,
+      });
+      const transfers = await prisma.orderEvent.findMany({
+        where: { orderId: order.id, type: "TRANSFERRED" },
+      });
+      expect(transfers).toEqual([
+        expect.objectContaining({
+          actorId: ids.admin,
+          fromBranchId: ids.branch,
+          toBranchId: destination.id,
+          detail: transfer.detail,
+        }),
+      ]);
+    } finally {
+      await prisma.orderEvent.deleteMany({ where: { orderId: order.id } });
+      await prisma.serviceOrder.deleteMany({ where: { id: order.id } });
+      await prisma.branch.deleteMany({
+        where: { id: { in: [destination.id, inactive.id] } },
+      });
+    }
+  });
 });
