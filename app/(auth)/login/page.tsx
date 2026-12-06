@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Logo } from "@/components/brand/logo";
+import { CircuitBackdrop } from "@/components/brand/circuit-backdrop";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { ToastProvider } from "@/components/ui/toast";
 
@@ -12,18 +13,19 @@ export default function LoginPage() {
   return (
     <ToastProvider>
       <LogoutToast />
-      <div className="flex min-h-full flex-1 flex-col bg-surface">
-        <header className="flex justify-end p-4">
+      <div className="relative isolate flex min-h-full flex-1 flex-col bg-surface">
+        <CircuitBackdrop />
+        <header className="relative flex justify-end p-4">
           <ThemeToggle />
         </header>
-        <main className="flex flex-1 items-start justify-center px-4 pb-16 sm:items-center">
+        <main className="relative flex flex-1 items-start justify-center px-4 pb-16 sm:items-center">
           <div className="w-full max-w-sm">
             <div className="mb-8 flex justify-center">
               <Logo animated />
             </div>
             <section
               aria-labelledby="login-title"
-              className="rounded-2xl border border-line bg-card p-6 sm:p-8"
+              className="rounded-2xl border border-line bg-card p-6 shadow-xl shadow-fg/5 sm:p-8"
             >
               <h1
                 id="login-title"
