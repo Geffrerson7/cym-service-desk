@@ -522,6 +522,21 @@ function StaShipmentPanel({
               </Field>
             </>
           ) : null}
+          {shipment.creditNote ? (
+            <>
+              <Field label="Se aplica como">{shipment.creditNote.type}</Field>
+              {shipment.creditNote.product ? (
+                <Field label="Producto equivalente">
+                  {shipment.creditNote.product}
+                </Field>
+              ) : null}
+              {shipment.creditNote.amountCents !== null ? (
+                <Field label="Saldo a favor" mono>
+                  {formatPEN(shipment.creditNote.amountCents)}
+                </Field>
+              ) : null}
+            </>
+          ) : null}
           {shipment.managementFeeCents !== null ? (
             <Field label="Gestión de garantía" mono>
               {formatPEN(shipment.managementFeeCents)}

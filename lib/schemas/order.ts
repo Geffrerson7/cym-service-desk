@@ -329,11 +329,13 @@ export type StaUserFaultInput = z.infer<typeof staUserFaultSchema>;
 
 /**
  * Opciones del formulario "Respuesta de la marca": las dos de la HU-19, que
- * dejan la orden lista para entrega, y la cotización externa (HU-28).
+ * dejan la orden lista para entrega, la cotización externa (HU-28) y la nota
+ * de crédito (HU-29).
  */
 export const STA_RESPONSE_OPTIONS = [
   ...STA_RETURN_RESOLUTIONS,
   "EXTERNAL_QUOTE",
+  "CREDIT_NOTE",
 ] as const;
 
 export const STA_QUOTE_REQUIRED = "Ingresa el monto de la cotización.";
@@ -354,6 +356,40 @@ export const staExternalQuoteSchema = z.object({
 });
 
 export type StaExternalQuoteInput = z.output<typeof staExternalQuoteSchema>;
+
+export const CREDIT_NOTE_TYPE_REQUIRED =
+  "Elige cómo se aplica la nota de crédito.";
+export const CREDIT_NOTE_PRODUCT_REQUIRED =
+  "Describe el producto equivalente que recibe el cliente.";
+export const CREDIT_NOTE_AMOUNT_REQUIRED = "Ingresa el saldo a favor.";
+export const CREDIT_NOTE_AMOUNT_NOT_POSITIVE =
+  "El saldo a favor debe ser mayor a S/ 0.";
+
+/**
+ * Nota de crédito de la marca (HU-29, criterio 2): se aplica como canje por un
+ * producto equivalente (con su descripción) o como saldo a favor (con su
+ * monto, en céntimos y mayor a S/ 0). El equipo no regresa, así que no hay
+ * fecha de retorno.
+ */
+export const staCreditNoteSchema = z.discriminatedUnion(
+  "creditNoteType",
+  [
+    z.object({
+      creditNoteType: z.literal("PRODUCT_EXCHANGE"),
+      product: requiredText(CREDIT_NOTE_PRODUCT_REQUIRED, 200),
+    }),
+    z.object({
+      creditNoteType: z.literal("CREDIT_BALANCE"),
+      balance: amountSchema(CREDIT_NOTE_AMOUNT_REQUIRED).refine(
+        (cents) => cents > 0,
+        { error: CREDIT_NOTE_AMOUNT_NOT_POSITIVE },
+      ),
+    }),
+  ],
+  { error: CREDIT_NOTE_TYPE_REQUIRED },
+);
+
+export type StaCreditNoteInput = z.output<typeof staCreditNoteSchema>;
 
 export const ACCESSORIES_NOT_CHECKED =
   "Confirma que verificaste el equipo y los accesorios con el cliente.";

@@ -17,6 +17,7 @@ import { type ActionResult, fail, ok } from "@/lib/action-result";
 import { validateEvidencePhotos } from "@/lib/image-validation";
 import { centsToDecimalString, decimalToCents, formatPEN } from "@/lib/money";
 import {
+  CREDIT_NOTE_TYPE_LABELS,
   STA_RESOLUTION_LABELS,
   type StaShipmentState,
   WARRANTY_CAUSE_LABELS,
@@ -36,6 +37,7 @@ import type {
   OrderFilters,
   OrderStatusChangeInput,
   OrderTransferInput,
+  StaCreditNoteInput,
   StaExternalQuoteInput,
   StaReturnInput,
   StaShipmentInput,
@@ -430,6 +432,12 @@ export type OrderDetail = {
      * la orden o, si no tiene, la global. null si no se puede registrar.
      */
     suggestedManagementFeeCents: number | null;
+    /** Nota de crédito de la marca (HU-29); null si no hay. */
+    creditNote: {
+      type: string;
+      product: string | null;
+      amountCents: number | null;
+    } | null;
   } | null;
   /** Causa de la falla que clasificó el técnico (HU-17); null si no hay. */
   warrantyCause: { label: string; reason: string | null } | null;
@@ -594,6 +602,15 @@ export async function getOrderDetail(
                   ? orderManagementCents
                   : null,
               suggestedManagementFeeCents,
+              creditNote: order.creditNoteType
+                ? {
+                    type: CREDIT_NOTE_TYPE_LABELS[order.creditNoteType],
+                    product: order.creditNoteProduct,
+                    amountCents: order.creditNoteAmount
+                      ? decimalToCents(order.creditNoteAmount)
+                      : null,
+                  }
+                : null,
             }
           : null,
       warrantyCause: order.warrantyCause
@@ -1503,6 +1520,52 @@ export async function registerStaExternalQuote(
     toStatus: transition.to,
     detail: `${STA_RESOLUTION_LABELS.EXTERNAL_QUOTE}: reparación de la marca por ${formatPEN(input.amount)}. ${management.summary}`,
     management: management.fee,
+  });
+  if (!saved) return fail(ORDER_CHANGED);
+  return ok({ status: transition.to });
+}
+
+// ── Nota de crédito de la marca (HU-29) ────────────────────────
+
+/**
+ * Registra la nota de crédito de la marca (HU-29): el administrador de la
+ * sucursal de la orden o el ADMIN_GENERAL; DEMO nunca. Solo si la orden está
+ * en ENVIADO_A_STA y ya se registró el envío. Se aplica como canje por un
+ * producto equivalente o como saldo a favor (criterio 2), y la orden pasa a
+ * CERRADO_NOTA_CREDITO, un estado final: ya no admite cambios de estado ni
+ * transferencias (criterio 3). El equipo no regresa de la marca.
+ */
+export async function registerStaCreditNote(
+  user: SessionUser,
+  orderId: string,
+  input: StaCreditNoteInput,
+): Promise<ActionResult<{ status: OrderStatus }>> {
+  const order = await orderRepository.findOrderForShipment(orderId);
+  if (!order) return fail(ORDER_NOT_FOUND);
+  const denied = checkOrderAdminMutation(user, order.branchId);
+  if (denied) return fail(denied);
+  if (order.status !== "ENVIADO_A_STA") return fail(RETURN_NOT_AT_STA);
+  if (!order.staSentAt) return fail(RETURN_BEFORE_SHIPMENT);
+
+  const transition = resolveTransition(
+    order.status,
+    "STA_CREDIT_NOTE",
+    "ADMIN",
+  );
+  if (!transition.ok) return fail(RETURN_NOT_AT_STA);
+
+  const exchange = input.creditNoteType === "PRODUCT_EXCHANGE";
+  const saved = await orderRepository.registerStaCreditNote({
+    orderId,
+    actorId: user.id,
+    expectedSentAt: order.staSentAt,
+    toStatus: transition.to,
+    creditNote: exchange
+      ? { type: "PRODUCT_EXCHANGE", product: input.product }
+      : { type: "CREDIT_BALANCE", amount: centsToDecimalString(input.balance) },
+    detail: exchange
+      ? `${STA_RESOLUTION_LABELS.CREDIT_NOTE}: ${CREDIT_NOTE_TYPE_LABELS.PRODUCT_EXCHANGE.toLowerCase()} (${input.product}).`
+      : `${STA_RESOLUTION_LABELS.CREDIT_NOTE}: ${CREDIT_NOTE_TYPE_LABELS.CREDIT_BALANCE.toLowerCase()} de ${formatPEN(input.balance)}.`,
   });
   if (!saved) return fail(ORDER_CHANGED);
   return ok({ status: transition.to });

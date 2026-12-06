@@ -258,6 +258,9 @@ export function findOrderDetail(id: string) {
       staQuoteResponse: true,
       staQuoteRespondedAt: true,
       managementFeeOverride: true,
+      creditNoteType: true,
+      creditNoteProduct: true,
+      creditNoteAmount: true,
       branch: {
         select: {
           name: true,
@@ -868,6 +871,66 @@ export function registerStaExternalQuote(data: {
         },
       });
     }
+
+    await tx.orderEvent.create({
+      data: {
+        orderId: data.orderId,
+        type: "STA_RESOLVED",
+        actorId: data.actorId,
+        fromStatus: "ENVIADO_A_STA",
+        toStatus: data.toStatus,
+        detail: data.detail,
+      },
+    });
+    return true;
+  });
+}
+
+// ── Nota de crédito de la marca (HU-29) ─────────────────────────
+
+/**
+ * Registra la nota de crédito de la marca solo si la orden sigue en
+ * ENVIADO_A_STA con el envío que vio el administrador: cierra la orden y
+ * guarda cómo se aplica (canje con su producto o saldo a favor con su monto).
+ * El historial (STA_RESOLVED, con los estados anterior y nuevo) va en la
+ * misma transacción. false si la orden cambió.
+ */
+export function registerStaCreditNote(data: {
+  orderId: string;
+  actorId: string;
+  expectedSentAt: Date;
+  toStatus: OrderStatus;
+  creditNote:
+    | { type: "PRODUCT_EXCHANGE"; product: string }
+    | {
+        type: "CREDIT_BALANCE";
+        /** Monto en soles como texto decimal ("1200.00"). */
+        amount: string;
+      };
+  detail: string;
+}): Promise<boolean> {
+  return prisma.$transaction(async (tx) => {
+    const { count } = await tx.serviceOrder.updateMany({
+      where: {
+        id: data.orderId,
+        status: "ENVIADO_A_STA",
+        staSentAt: data.expectedSentAt,
+      },
+      data: {
+        status: data.toStatus,
+        staResolution: "CREDIT_NOTE",
+        creditNoteType: data.creditNote.type,
+        creditNoteProduct:
+          data.creditNote.type === "PRODUCT_EXCHANGE"
+            ? data.creditNote.product
+            : null,
+        creditNoteAmount:
+          data.creditNote.type === "CREDIT_BALANCE"
+            ? data.creditNote.amount
+            : null,
+      },
+    });
+    if (count === 0) return false;
 
     await tx.orderEvent.create({
       data: {

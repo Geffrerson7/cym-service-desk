@@ -126,6 +126,8 @@ function noteFor(
       );
     case "READY":
       return "Puedes recogerlo en la sucursal.";
+    case "CREDIT_NOTE":
+      return "La marca emitió una nota de crédito por tu equipo. Acércate a la sucursal para el canje o el saldo a favor.";
     default:
       return null;
   }

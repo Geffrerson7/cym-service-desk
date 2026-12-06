@@ -3,6 +3,7 @@
 
 import type {
   Accessory,
+  CreditNoteType,
   OrderEventType,
   OrderType,
   PhysicalCondition,
@@ -57,6 +58,12 @@ export const STA_RESOLUTION_LABELS: Record<StaResolution, string> = {
   USER_FAULT: "Falla de usuario",
   EXTERNAL_QUOTE: "Cotización externa",
   CREDIT_NOTE: "Nota de crédito",
+};
+
+/** Cómo se aplica la nota de crédito de la marca (HU-29). */
+export const CREDIT_NOTE_TYPE_LABELS: Record<CreditNoteType, string> = {
+  PRODUCT_EXCHANGE: "Canje por producto equivalente",
+  CREDIT_BALANCE: "Saldo a favor",
 };
 
 /** "Cargador, Mouse, Otros: funda" o "Sin accesorios" (HU-07, criterio 3). */

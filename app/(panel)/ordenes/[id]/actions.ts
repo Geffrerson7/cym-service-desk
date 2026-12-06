@@ -18,6 +18,7 @@ import {
   orderRevertSchema,
   orderTransferSchema,
   staExternalQuoteSchema,
+  staCreditNoteSchema,
   staReturnSchema,
   staUserFaultSchema,
   staShipmentSchema,
@@ -31,6 +32,7 @@ import {
   assignTechnician,
   deliverOrder,
   editOrderDetails,
+  registerStaCreditNote,
   registerStaExternalQuote,
   registerStaReturn,
   registerStaShipment,
@@ -285,6 +287,36 @@ export async function registerStaExternalQuoteAction(
   } catch (error) {
     console.error(
       `[registerStaExternalQuoteAction] error inesperado (usuario ${user.id}):`,
+      error instanceof Error ? error.name : "desconocido",
+    );
+    return fail(UNEXPECTED_ERROR);
+  }
+  refresh();
+  return { ok: true, data: null };
+}
+
+/** Registra la nota de crédito de la marca y cierra la orden (HU-29). */
+export async function registerStaCreditNoteAction(
+  orderId: string,
+  _previous: ActionResult<null> | null,
+  formData: FormData,
+): Promise<ActionResult<null>> {
+  const user = await getCurrentUser();
+  if (!user) return fail(SESSION_EXPIRED);
+
+  const parsed = staCreditNoteSchema.safeParse({
+    creditNoteType: text(formData, "creditNoteType"),
+    product: text(formData, "product"),
+    balance: text(formData, "balance"),
+  });
+  if (!parsed.success) return failFromZod(parsed.error);
+
+  try {
+    const result = await registerStaCreditNote(user, orderId, parsed.data);
+    if (!result.ok) return result;
+  } catch (error) {
+    console.error(
+      `[registerStaCreditNoteAction] error inesperado (usuario ${user.id}):`,
       error instanceof Error ? error.name : "desconocido",
     );
     return fail(UNEXPECTED_ERROR);

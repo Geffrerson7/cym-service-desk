@@ -9,22 +9,33 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Radio } from "@/components/ui/radio";
+import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
 import { useFormValidation } from "@/components/ui/use-form-validation";
 import type { ActionResult } from "@/lib/action-result";
 import { todayInLima } from "@/lib/dates";
-import { STA_RESOLUTION_LABELS } from "@/lib/order-labels";
+import {
+  CREDIT_NOTE_TYPE_LABELS,
+  STA_RESOLUTION_LABELS,
+} from "@/lib/order-labels";
 import {
   STA_RESPONSE_OPTIONS,
+  staCreditNoteSchema,
   staExternalQuoteSchema,
   staReturnSchema,
   staUserFaultSchema,
 } from "@/lib/schemas/order";
 
 import {
+  registerStaCreditNoteAction,
   registerStaExternalQuoteAction,
   registerStaReturnAction,
 } from "./actions";
+
+/** Qué se registró: define el mensaje de éxito. */
+type Outcome = "RETURNED" | "QUOTED" | "CREDIT_NOTE";
+
+const CREDIT_NOTE_TYPES = ["PRODUCT_EXCHANGE", "CREDIT_BALANCE"] as const;
 
 /**
  * "Registrar respuesta de la marca": la resolución del servicio técnico
@@ -33,7 +44,9 @@ import {
  * (HU-19); con "Cotización externa" se pide su monto y la orden queda
  * esperando la respuesta del cliente (HU-28). Con "Falla de usuario" y
  * "Cotización externa" también se pide la gestión que cobra el STA, porque no
- * todos tienen la misma tarifa.
+ * todos tienen la misma tarifa. Con "Nota de crédito" se indica si es canje
+ * (con el producto) o saldo a favor (con el monto) y la orden se cierra en
+ * CERRADO_NOTA_CREDITO (HU-29).
  */
 export function StaReturnButton({
   orderId,
@@ -74,12 +87,14 @@ export function StaReturnButton({
           orderId={orderId}
           sentAt={sentAt}
           suggestedManagementFee={suggestedManagementFee}
-          onSuccess={(quoted) => {
+          onSuccess={(outcome) => {
             close();
             toast.success(
-              quoted
+              outcome === "QUOTED"
                 ? `Cotización de la marca registrada. La orden ${orderNumber} espera la respuesta del cliente.`
-                : `Respuesta de la marca registrada. La orden ${orderNumber} está lista para entrega.`,
+                : outcome === "CREDIT_NOTE"
+                  ? `Nota de crédito registrada. La orden ${orderNumber} quedó cerrada.`
+                  : `Respuesta de la marca registrada. La orden ${orderNumber} está lista para entrega.`,
             );
           }}
           onCancel={close}
@@ -99,8 +114,7 @@ function ReturnForm({
   orderId: string;
   sentAt: string;
   suggestedManagementFee: string;
-  /** `quoted`: se registró una cotización externa (HU-28). */
-  onSuccess: (quoted: boolean) => void;
+  onSuccess: (outcome: Outcome) => void;
   onCancel: () => void;
 }) {
   const [values, setValues] = useState({
@@ -108,36 +122,66 @@ function ReturnForm({
     returnedAt: "",
     amount: "",
     managementFee: suggestedManagementFee,
+    creditNoteType: "",
+    product: "",
+    balance: "",
   });
   const quoted = values.resolution === "EXTERNAL_QUOTE";
   const userFault = values.resolution === "USER_FAULT";
+  const creditNote = values.resolution === "CREDIT_NOTE";
   const chargesManagement = quoted || userFault;
   const [state, formAction, isPending] = useActionState<
     ActionResult<null> | null,
     FormData
   >(async (previous, formData) => {
-    const isQuote = formData.get("resolution") === "EXTERNAL_QUOTE";
-    const result = isQuote
-      ? await registerStaExternalQuoteAction(orderId, previous, formData)
-      : await registerStaReturnAction(orderId, previous, formData);
-    if (result.ok) onSuccess(isQuote);
+    const resolution = formData.get("resolution");
+    if (resolution === "EXTERNAL_QUOTE") {
+      const result = await registerStaExternalQuoteAction(
+        orderId,
+        previous,
+        formData,
+      );
+      if (result.ok) onSuccess("QUOTED");
+      return result;
+    }
+    if (resolution === "CREDIT_NOTE") {
+      const result = await registerStaCreditNoteAction(
+        orderId,
+        previous,
+        formData,
+      );
+      if (result.ok) onSuccess("CREDIT_NOTE");
+      return result;
+    }
+    const result = await registerStaReturnAction(orderId, previous, formData);
+    if (result.ok) onSuccess("RETURNED");
     return result;
   }, null);
   const { isValid, errorFor, touch } = useFormValidation(
     quoted
       ? staExternalQuoteSchema
-      : userFault
-        ? staUserFaultSchema
-        : staReturnSchema,
+      : creditNote
+        ? staCreditNoteSchema
+        : userFault
+          ? staUserFaultSchema
+          : staReturnSchema,
     values,
     state && !state.ok ? state.fieldErrors : undefined,
   );
   const resolutionError = errorFor("resolution");
-  const returnedAtError = quoted ? undefined : errorFor("returnedAt");
+  const returnedAtError =
+    quoted || creditNote ? undefined : errorFor("returnedAt");
   const amountError = quoted ? errorFor("amount") : undefined;
   const managementError = chargesManagement
     ? errorFor("managementFee")
     : undefined;
+  const creditNoteTypeError = creditNote
+    ? errorFor("creditNoteType")
+    : undefined;
+  const exchange = creditNote && values.creditNoteType === "PRODUCT_EXCHANGE";
+  const balance = creditNote && values.creditNoteType === "CREDIT_BALANCE";
+  const productError = exchange ? errorFor("product") : undefined;
+  const balanceError = balance ? errorFor("balance") : undefined;
 
   return (
     <form action={formAction} className="flex flex-col gap-5" noValidate>
@@ -197,6 +241,86 @@ function ReturnForm({
             o rechazará desde su consulta.
           </p>
         </div>
+      ) : creditNote ? (
+        <>
+          <fieldset
+            className="flex flex-col gap-1"
+            aria-describedby={
+              creditNoteTypeError ? "sta-creditNoteType-error" : undefined
+            }
+          >
+            <legend className="mb-1 text-sm font-medium text-fg">
+              ¿Cómo se aplica la nota de crédito?
+            </legend>
+            {CREDIT_NOTE_TYPES.map((type) => (
+              <Radio
+                key={type}
+                name="creditNoteType"
+                value={type}
+                checked={values.creditNoteType === type}
+                onChange={() => {
+                  setValues((current) => ({
+                    ...current,
+                    creditNoteType: type,
+                  }));
+                  touch("creditNoteType");
+                }}
+                disabled={isPending}
+              >
+                {CREDIT_NOTE_TYPE_LABELS[type]}
+              </Radio>
+            ))}
+            {creditNoteTypeError ? (
+              <p id="sta-creditNoteType-error" className="text-sm text-danger">
+                {creditNoteTypeError}
+              </p>
+            ) : null}
+          </fieldset>
+          {exchange ? (
+            <Textarea
+              id="sta-product"
+              name="product"
+              label="Producto equivalente que recibe el cliente"
+              maxLength={200}
+              required
+              value={values.product}
+              onChange={(event) =>
+                setValues((current) => ({
+                  ...current,
+                  product: event.target.value,
+                }))
+              }
+              onBlur={() => touch("product")}
+              error={productError}
+              disabled={isPending}
+            />
+          ) : null}
+          {balance ? (
+            <Input
+              id="sta-balance"
+              name="balance"
+              label="Saldo a favor del cliente (S/)"
+              inputMode="decimal"
+              maxLength={12}
+              required
+              autoComplete="off"
+              value={values.balance}
+              onChange={(event) =>
+                setValues((current) => ({
+                  ...current,
+                  balance: event.target.value,
+                }))
+              }
+              onBlur={() => touch("balance")}
+              error={balanceError}
+              disabled={isPending}
+            />
+          ) : null}
+          <Alert variant="info">
+            La orden se cerrará: ya no admitirá cambios de estado ni
+            transferencias, y no se puede deshacer.
+          </Alert>
+        </>
       ) : (
         <Input
           id="sta-returnedAt"
@@ -252,7 +376,13 @@ function ReturnForm({
       <p className="flex flex-wrap items-center gap-2 text-sm text-fg-muted">
         La orden pasa a
         <OrderStatusBadge
-          status={quoted ? "ESPERANDO_APROB_STA" : "LISTO_ENTREGA_GARANTIA"}
+          status={
+            quoted
+              ? "ESPERANDO_APROB_STA"
+              : creditNote
+                ? "CERRADO_NOTA_CREDITO"
+                : "LISTO_ENTREGA_GARANTIA"
+          }
         />
       </p>
 
@@ -261,7 +391,10 @@ function ReturnForm({
       !resolutionError &&
       !returnedAtError &&
       !amountError &&
-      !managementError ? (
+      !managementError &&
+      !creditNoteTypeError &&
+      !productError &&
+      !balanceError ? (
         <Alert variant="error">{state.error}</Alert>
       ) : null}
 
