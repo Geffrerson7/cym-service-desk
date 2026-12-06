@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  canViewCustomers,
   canViewGlobalSettings,
   checkGlobalSettingsMutation,
   DEMO_READ_ONLY,
@@ -23,5 +24,14 @@ describe("configuración global (sucursales, personal, tarifas y marca)", () => 
 
   it("la cuenta demo recibe el mensaje de solo lectura", () => {
     expect(checkGlobalSettingsMutation("DEMO")).toBe(DEMO_READ_ONLY);
+  });
+});
+
+describe("sección de Clientes (HU-21, criterio 4)", () => {
+  it("la ven los administradores y la cuenta demo, no los técnicos", () => {
+    expect(canViewCustomers("ADMIN_GENERAL")).toBe(true);
+    expect(canViewCustomers("ADMIN_SUCURSAL")).toBe(true);
+    expect(canViewCustomers("DEMO")).toBe(true);
+    expect(canViewCustomers("TECNICO")).toBe(false);
   });
 });
