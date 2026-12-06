@@ -13,6 +13,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
 import { useFormValidation } from "@/components/ui/use-form-validation";
 import type { ActionResult } from "@/lib/action-result";
+import { sanitizeMoneyInput } from "@/lib/money";
 import { todayInLima } from "@/lib/dates";
 import {
   CREDIT_NOTE_TYPE_LABELS,
@@ -229,7 +230,7 @@ function ReturnForm({
             onChange={(event) =>
               setValues((current) => ({
                 ...current,
-                amount: event.target.value,
+                amount: sanitizeMoneyInput(event.target.value),
               }))
             }
             onBlur={() => touch("amount")}
@@ -308,7 +309,7 @@ function ReturnForm({
               onChange={(event) =>
                 setValues((current) => ({
                   ...current,
-                  balance: event.target.value,
+                  balance: sanitizeMoneyInput(event.target.value),
                 }))
               }
               onBlur={() => touch("balance")}
@@ -358,7 +359,7 @@ function ReturnForm({
             onChange={(event) =>
               setValues((current) => ({
                 ...current,
-                managementFee: event.target.value,
+                managementFee: sanitizeMoneyInput(event.target.value),
               }))
             }
             onBlur={() => touch("managementFee")}
