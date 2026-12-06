@@ -143,3 +143,75 @@ export function saveQuote(data: {
     return "ok";
   });
 }
+
+export type RespondQuoteOutcome = "ok" | "answered" | "changed";
+
+/** Se lanza dentro de la transacción para deshacer el cambio de estado. */
+class QuoteAlreadyAnswered extends Error {}
+
+/**
+ * Respuesta del cliente (HU-27): cambia el estado de la orden, guarda la
+ * respuesta (y las opciones elegidas al aprobar) y escribe el historial, todo
+ * en la misma transacción y sin usuario (el cliente no tiene cuenta).
+ * "answered" si la cotización ya tenía respuesta; "changed" si la orden ya no
+ * está en el estado esperado. En ambos casos no se escribe nada.
+ */
+export async function respondToQuote(data: {
+  orderId: string;
+  quoteId: string;
+  fromStatus: "ESPERANDO_APROBACION";
+  toStatus: "EN_REPARACION" | "LISTO_PARA_ENTREGA";
+  response: "APPROVED" | "REJECTED";
+  /** Opción de cada línea que se ejecutará (solo al aprobar). */
+  selectedOptionIds: string[];
+  detail: string;
+  statusDetail: string;
+}): Promise<RespondQuoteOutcome> {
+  try {
+    return await prisma.$transaction(async (tx) => {
+      const { count } = await tx.serviceOrder.updateMany({
+        where: { id: data.orderId, status: data.fromStatus },
+        data: { status: data.toStatus },
+      });
+      if (count === 0) return "changed";
+
+      const answered = await tx.quote.updateMany({
+        where: { id: data.quoteId, orderId: data.orderId, response: "PENDING" },
+        data: { response: data.response, respondedAt: new Date() },
+      });
+      if (answered.count === 0) throw new QuoteAlreadyAnswered();
+
+      if (data.selectedOptionIds.length > 0) {
+        await tx.quoteOption.updateMany({
+          where: {
+            id: { in: data.selectedOptionIds },
+            item: { quoteId: data.quoteId },
+          },
+          data: { isSelected: true },
+        });
+      }
+
+      await tx.orderEvent.create({
+        data: {
+          orderId: data.orderId,
+          type:
+            data.response === "APPROVED" ? "QUOTE_APPROVED" : "QUOTE_REJECTED",
+          detail: data.detail,
+        },
+      });
+      await tx.orderEvent.create({
+        data: {
+          orderId: data.orderId,
+          type: "STATUS_CHANGED",
+          fromStatus: data.fromStatus,
+          toStatus: data.toStatus,
+          detail: data.statusDetail,
+        },
+      });
+      return "ok";
+    });
+  } catch (error) {
+    if (error instanceof QuoteAlreadyAnswered) return "answered";
+    throw error;
+  }
+}

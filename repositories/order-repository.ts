@@ -304,6 +304,7 @@ export function findOrderByTrackingToken(trackingToken: string) {
   return prisma.serviceOrder.findUnique({
     where: { trackingToken },
     select: {
+      id: true,
       number: true,
       status: true,
       receivedAt: true,
