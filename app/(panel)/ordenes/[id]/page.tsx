@@ -39,11 +39,16 @@ import {
   type OrderDetail,
 } from "@/services/orders";
 import { getOrderQuote } from "@/services/quotes";
+import {
+  getOrderSettlement,
+  type OrderSettlementView,
+} from "@/services/work-settlement";
 
 import { backToListHref } from "../list-query";
 import { AssignTechnicianButton } from "./assign-technician-button";
 import { ClassifyWarrantyButton } from "./classify-warranty-button";
 import { CopyLinkButton } from "./copy-link-button";
+import { DiscardWorkButtons } from "./discard-work-button";
 import { DeliverOrderButton } from "./deliver-order-button";
 import { EditOrderButton } from "./edit-order-button";
 import { NoteForm } from "./note-form";
@@ -94,7 +99,7 @@ async function Detail({
   }
 
   const order = result.order;
-  const [technicians, equipmentTypes, transferDestinations, quote] =
+  const [technicians, equipmentTypes, transferDestinations, quote, settlement] =
     await Promise.all([
       order.permissions.showAssign
         ? listAssignableTechnicians(user, order.id).then((list) => list ?? [])
@@ -108,6 +113,7 @@ async function Detail({
           )
         : [],
       getOrderQuote(user, order.id),
+      getOrderSettlement(user, order.id),
     ]);
 
   return (
@@ -249,6 +255,14 @@ async function Detail({
                   ? await quoteWhatsappHref(order)
                   : null
               }
+            />
+          ) : null}
+
+          {settlement ? (
+            <SettlementPanel
+              orderId={order.id}
+              orderNumber={order.number}
+              settlement={settlement}
             />
           ) : null}
 
@@ -651,6 +665,63 @@ function Panel({ title, children }: { title: string; children: ReactNode }) {
       <h2 className="text-base font-semibold text-fg">{title}</h2>
       {children}
     </section>
+  );
+}
+
+/**
+ * Liquidación del trabajo (HU-31, criterio 5): lo ejecutado o el trabajo de
+ * descarte, con quién y cuándo lo registró. Lo que se cobra es la HU-32.
+ */
+function SettlementPanel({
+  orderId,
+  orderNumber,
+  settlement,
+}: {
+  orderId: string;
+  orderNumber: string;
+  settlement: OrderSettlementView;
+}) {
+  return (
+    <Panel title="Liquidación del trabajo">
+      {settlement.lines.length > 0 ? (
+        <ul className="flex flex-col divide-y divide-line">
+          {settlement.lines.map((line, index) => (
+            <li
+              key={index}
+              className="flex flex-col gap-1 py-3 first:pt-0 last:pb-0"
+            >
+              <div className="flex items-baseline justify-between gap-4">
+                <p className="text-fg">
+                  <span className="text-fg-muted">{line.typeLabel}:</span>{" "}
+                  {line.description}
+                </p>
+                <p className="shrink-0 font-mono text-fg">
+                  {formatPEN(line.priceCents)}
+                </p>
+              </div>
+              <p className="text-sm text-fg-muted">
+                Registrado por {line.createdByName} ·{" "}
+                <time dateTime={line.createdAt.toISOString()}>
+                  {formatLimaDateTime(line.createdAt)}
+                </time>
+              </p>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-sm text-fg-muted">
+          Si hiciste un trabajo para descartar la falla, regístralo: se cobra
+          solo ese trabajo en lugar del diagnóstico.
+        </p>
+      )}
+      {settlement.canEditDiscard ? (
+        <DiscardWorkButtons
+          orderId={orderId}
+          orderNumber={orderNumber}
+          current={settlement.discard}
+        />
+      ) : null}
+    </Panel>
   );
 }
 

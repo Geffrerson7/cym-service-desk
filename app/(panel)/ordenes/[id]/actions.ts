@@ -25,6 +25,7 @@ import {
   warrantyPurchaseSchema,
 } from "@/lib/schemas/order";
 import { quoteSchema } from "@/lib/schemas/quote";
+import { discardWorkSchema } from "@/lib/schemas/settlement";
 import { fieldErrorsByPathFromZod } from "@/lib/validation";
 import { getCurrentUser } from "@/services/auth";
 import {
@@ -41,6 +42,7 @@ import {
   transferOrder,
 } from "@/services/orders";
 import { saveQuote } from "@/services/quotes";
+import { saveDiscardWork } from "@/services/work-settlement";
 
 /** Asigna o cambia el técnico de la orden (HU-10). */
 export async function assignTechnicianAction(
@@ -420,6 +422,56 @@ export async function saveQuoteAction(
   } catch (error) {
     console.error(
       `[saveQuoteAction] error inesperado (usuario ${user.id}):`,
+      error instanceof Error ? error.name : "desconocido",
+    );
+    return fail(UNEXPECTED_ERROR);
+  }
+  refresh();
+  return { ok: true, data: null };
+}
+
+/** Registra o corrige el trabajo de descarte (HU-31, criterio 3). */
+export async function saveDiscardWorkAction(
+  orderId: string,
+  _previous: ActionResult<null> | null,
+  formData: FormData,
+): Promise<ActionResult<null>> {
+  const user = await getCurrentUser();
+  if (!user) return fail(SESSION_EXPIRED);
+
+  const parsed = discardWorkSchema.safeParse({
+    description: text(formData, "description"),
+    price: text(formData, "price"),
+  });
+  if (!parsed.success) return failFromZod(parsed.error);
+
+  try {
+    const result = await saveDiscardWork(user, orderId, parsed.data);
+    if (!result.ok) return result;
+  } catch (error) {
+    console.error(
+      `[saveDiscardWorkAction] error inesperado (usuario ${user.id}):`,
+      error instanceof Error ? error.name : "desconocido",
+    );
+    return fail(UNEXPECTED_ERROR);
+  }
+  refresh();
+  return { ok: true, data: null };
+}
+
+/** Quita el trabajo de descarte (HU-31, criterio 3). */
+export async function removeDiscardWorkAction(
+  orderId: string,
+): Promise<ActionResult<null>> {
+  const user = await getCurrentUser();
+  if (!user) return fail(SESSION_EXPIRED);
+
+  try {
+    const result = await saveDiscardWork(user, orderId, null);
+    if (!result.ok) return result;
+  } catch (error) {
+    console.error(
+      `[removeDiscardWorkAction] error inesperado (usuario ${user.id}):`,
       error instanceof Error ? error.name : "desconocido",
     );
     return fail(UNEXPECTED_ERROR);
