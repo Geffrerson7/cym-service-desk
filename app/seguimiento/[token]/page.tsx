@@ -5,6 +5,7 @@ import { type ReactNode, Suspense } from "react";
 import { LogoutIcon } from "@/components/icons/user-icons";
 import { PublicStatusBadge } from "@/components/order-status-badge";
 import { Button } from "@/components/ui/button";
+import { formatPEN } from "@/lib/money";
 import { TRACKING_ACCESS_COOKIE } from "@/lib/tracking-access";
 import { trackingSteps } from "@/lib/tracking-steps";
 import { getTrackingView, type PublicOrder } from "@/services/tracking";
@@ -126,6 +127,24 @@ function OrderStatusView({
           <p className="text-sm text-fg-muted">
             Estamos preparando la cotización de tu equipo. Vuelve a abrir este
             enlace en unas horas o escríbenos por WhatsApp.
+          </p>
+        </Card>
+      ) : null}
+
+      {order.amountDueCents !== null ? (
+        <Card>
+          <div className="flex items-baseline justify-between gap-4">
+            <h2 className="text-lg font-semibold text-fg">
+              Monto a pagar al recoger
+            </h2>
+            <p className="font-mono text-xl font-semibold text-fg">
+              {formatPEN(order.amountDueCents)}
+            </p>
+          </div>
+          <p className="text-sm text-fg-muted">
+            {order.amountDueCents === 0
+              ? "No tienes que pagar nada: solo acércate a la sucursal a recoger tu equipo."
+              : "Pagas en la sucursal cuando recojas tu equipo."}
           </p>
         </Card>
       ) : null}

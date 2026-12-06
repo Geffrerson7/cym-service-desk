@@ -40,7 +40,9 @@ import {
 } from "@/services/orders";
 import { getOrderQuote } from "@/services/quotes";
 import {
+  getOrderCharges,
   getOrderSettlement,
+  type OrderCharges,
   type OrderSettlementView,
 } from "@/services/work-settlement";
 
@@ -99,22 +101,29 @@ async function Detail({
   }
 
   const order = result.order;
-  const [technicians, equipmentTypes, transferDestinations, quote, settlement] =
-    await Promise.all([
-      order.permissions.showAssign
-        ? listAssignableTechnicians(user, order.id).then((list) => list ?? [])
-        : [],
-      order.permissions.showEdit
-        ? getOrderEditOptions(user, order.id).then((list) => list ?? [])
-        : [],
-      order.permissions.showTransfer
-        ? listTransferDestinations(user, order.branch.id).then(
-            (list) => list ?? [],
-          )
-        : [],
-      getOrderQuote(user, order.id),
-      getOrderSettlement(user, order.id),
-    ]);
+  const [
+    technicians,
+    equipmentTypes,
+    transferDestinations,
+    quote,
+    settlement,
+    charges,
+  ] = await Promise.all([
+    order.permissions.showAssign
+      ? listAssignableTechnicians(user, order.id).then((list) => list ?? [])
+      : [],
+    order.permissions.showEdit
+      ? getOrderEditOptions(user, order.id).then((list) => list ?? [])
+      : [],
+    order.permissions.showTransfer
+      ? listTransferDestinations(user, order.branch.id).then(
+          (list) => list ?? [],
+        )
+      : [],
+    getOrderQuote(user, order.id),
+    getOrderSettlement(user, order.id),
+    getOrderCharges(user, order.id),
+  ]);
 
   return (
     <div className="flex flex-col gap-6">
@@ -265,6 +274,8 @@ async function Detail({
               settlement={settlement}
             />
           ) : null}
+
+          {charges ? <ChargesPanel charges={charges} /> : null}
 
           <Panel title="Accesorios y estado físico">
             <dl className="flex flex-col gap-4">
@@ -682,7 +693,7 @@ function SettlementPanel({
   settlement: OrderSettlementView;
 }) {
   return (
-    <Panel title="Liquidación del trabajo">
+    <Panel title="Trabajo ejecutado">
       {settlement.lines.length > 0 ? (
         <ul className="flex flex-col divide-y divide-line">
           {settlement.lines.map((line, index) => (
@@ -721,6 +732,47 @@ function SettlementPanel({
           current={settlement.discard}
         />
       ) : null}
+    </Panel>
+  );
+}
+
+/**
+ * Liquidación de la orden (HU-32): lo que se cobra al entregar según cómo
+ * terminó, concepto por concepto y el total (criterio 5).
+ */
+function ChargesPanel({ charges }: { charges: OrderCharges }) {
+  if (charges.status === "missing") {
+    return (
+      <Panel title="Liquidación">
+        <p className="text-sm text-fg-muted">
+          No se puede calcular el cobro: la orden se terminó sin registrar lo
+          ejecutado.
+        </p>
+      </Panel>
+    );
+  }
+  return (
+    <Panel title="Liquidación">
+      <p className="text-sm text-fg-muted">{charges.caseLabel}</p>
+      <dl className="flex flex-col divide-y divide-line">
+        {charges.lines.map((line, index) => (
+          <div
+            key={index}
+            className="flex items-baseline justify-between gap-4 py-3 first:pt-0"
+          >
+            <dt className="text-fg">{line.concept}</dt>
+            <dd className="shrink-0 font-mono text-fg">
+              {formatPEN(line.amountCents)}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <div className="flex items-baseline justify-between gap-4 border-t border-line pt-4">
+        <p className="font-medium text-fg">Total a cobrar</p>
+        <p className="font-mono text-xl font-semibold text-fg">
+          {formatPEN(charges.totalCents)}
+        </p>
+      </div>
     </Panel>
   );
 }
