@@ -12,19 +12,22 @@ import {
 } from "@/lib/action-result";
 import { toLimaPlainDate, formatPlainDate } from "@/lib/dates";
 import { isDemoMode } from "@/lib/demo";
-import { formatPEN } from "@/lib/money";
+import { decimalToCents, formatPEN } from "@/lib/money";
 import { quoteTotalWithChoices } from "@/lib/quote";
 import { type PublicStatus, publicStatusOf } from "@/lib/order-status";
 import { getClientIp } from "@/lib/request";
 import { formatSchedule, parseStoredSchedule } from "@/lib/schedule";
-import type { QuoteResponseInput } from "@/lib/schemas/quote";
+import type {
+  QuoteResponseInput,
+  StaQuoteResponseInput,
+} from "@/lib/schemas/quote";
 import type { TrackingAccessInput } from "@/lib/schemas/tracking";
 import {
   createTrackingAccess,
   isTrackingTokenFormat,
   verifyTrackingAccess,
 } from "@/lib/tracking-access";
-import { findOrderByTrackingToken } from "@/repositories/order-repository";
+import * as orderRepository from "@/repositories/order-repository";
 import * as quoteRepository from "@/repositories/quote-repository";
 import {
   hitRateLimit,
@@ -32,6 +35,11 @@ import {
 } from "@/repositories/rate-limit-repository";
 import { resolveTransition } from "@/services/order-state-machine";
 import { type QuoteView, toQuoteView } from "@/services/quotes";
+import { getGlobalTariffs } from "@/services/settings";
+import {
+  calculateSettlement,
+  resolveOrderTariffs,
+} from "@/services/settlement";
 
 export const ORDER_NOT_FOUND = "No encontramos esta orden";
 export const DOCUMENT_MISMATCH =
@@ -76,6 +84,25 @@ export type PublicQuote = {
   readOnlyNote: string | null;
 };
 
+/**
+ * Cotización externa de la marca que ve el cliente (HU-28): la reparación de
+ * la marca, la gestión y lo que pagaría según su respuesta.
+ */
+export type PublicBrandQuote = {
+  response: QuoteResponse;
+  respondedOn: string | null;
+  repairCents: number;
+  managementCents: number;
+  /** Si aprueba: reparación de la marca + gestión. */
+  approveTotalCents: number;
+  /** Si rechaza: solo la gestión. */
+  rejectTotalCents: number;
+  /** Puede aprobar o rechazar ahora (pendiente y fuera del modo demo). */
+  canRespond: boolean;
+  /** Motivo por el que no puede responder estando pendiente (modo demo). */
+  readOnlyNote: string | null;
+};
+
 export type PublicOrder = {
   number: string;
   equipment: string;
@@ -93,6 +120,8 @@ export type PublicOrder = {
   quote: PublicQuote | null;
   /** Espera aprobación, pero la tienda aún no registra la cotización. */
   quotePreparing: boolean;
+  /** Cotización externa de la marca (HU-28); null si no hay. */
+  brandQuote: PublicBrandQuote | null;
 };
 
 export type TrackingView =
@@ -116,7 +145,7 @@ export async function getTrackingView(
   accessCookie: string | undefined,
 ): Promise<TrackingView> {
   if (!isTrackingTokenFormat(token)) return { status: "not-found" };
-  const order = await findOrderByTrackingToken(token);
+  const order = await orderRepository.findOrderByTrackingToken(token);
   if (!order) return { status: "not-found" };
   if (!verifyTrackingAccess(accessCookie, token, trackingSecret())) {
     return { status: "locked" };
@@ -159,7 +188,69 @@ export async function getTrackingView(
       },
       quote: visibleQuote ? toPublicQuote(visibleQuote, waiting) : null,
       quotePreparing: waiting && !(stored && stored.response === "PENDING"),
+      brandQuote: await toPublicBrandQuote(order),
     },
+  };
+}
+
+type TrackedOrder = NonNullable<
+  Awaited<ReturnType<typeof orderRepository.findOrderByTrackingToken>>
+>;
+
+/**
+ * Montos de la cotización de la marca con las tarifas de la orden (la global
+ * o su ajuste): aprobada, reparación + gestión; rechazada, solo la gestión
+ * (punto 24 de docs/prompt-1.md). Siempre en el servidor.
+ */
+async function brandQuoteAmounts(
+  order: Pick<TrackedOrder, "diagnosisFeeOverride" | "managementFeeOverride">,
+  staQuoteAmount: NonNullable<TrackedOrder["staQuoteAmount"]>,
+) {
+  const tariffs = resolveOrderTariffs(await getGlobalTariffs(), {
+    diagnosisFeeCents: order.diagnosisFeeOverride
+      ? decimalToCents(order.diagnosisFeeOverride)
+      : null,
+    managementFeeCents: order.managementFeeOverride
+      ? decimalToCents(order.managementFeeOverride)
+      : null,
+  });
+  const repairCents = decimalToCents(staQuoteAmount);
+  return {
+    repairCents,
+    managementCents: tariffs.managementFeeCents,
+    approveTotalCents: calculateSettlement(
+      { kind: "STA_QUOTE_APPROVED", staQuoteCents: repairCents },
+      tariffs,
+    ).totalCents,
+    rejectTotalCents: calculateSettlement(
+      { kind: "STA_QUOTE_REJECTED" },
+      tariffs,
+    ).totalCents,
+  };
+}
+
+/**
+ * La cotización de la marca se muestra mientras la orden la espera y, ya
+ * respondida, con su respuesta y el monto a pagar.
+ */
+async function toPublicBrandQuote(
+  order: TrackedOrder,
+): Promise<PublicBrandQuote | null> {
+  const response = order.staQuoteResponse;
+  if (!order.staQuoteAmount || !response) return null;
+  const waiting = order.status === "ESPERANDO_APROB_STA";
+  const pending = response === "PENDING";
+  if (pending && !waiting) return null;
+
+  const demo = isDemoMode();
+  return {
+    response,
+    respondedOn: order.staQuoteRespondedAt
+      ? formatPlainDate(toLimaPlainDate(order.staQuoteRespondedAt))
+      : null,
+    ...(await brandQuoteAmounts(order, order.staQuoteAmount)),
+    canRespond: pending && !demo,
+    readOnlyNote: pending && demo ? DEMO_TRACKING_READ_ONLY : null,
   };
 }
 
@@ -252,18 +343,18 @@ function describeChoices(quote: QuoteView, selectedIds: string[]): string {
 }
 
 /**
- * El cliente aprueba o rechaza la cotización desde la consulta (HU-27).
- * Exige la cookie de acceso de ese enlace, limita los intentos, valida la
- * transición con la máquina de estados y solo responde una vez.
+ * Comprobaciones de toda respuesta del cliente a una cotización (HU-27 y
+ * HU-28): fuera del modo demo, con un enlace válido, dentro del límite de
+ * intentos (compartido por ambas cotizaciones) y con la cookie de acceso de
+ * ese enlace. Devuelve el error o null si puede seguir.
  */
-export async function respondToQuote(
+async function checkClientResponse(
   token: string,
   accessCookie: string | undefined,
-  input: QuoteResponseInput,
   requestHeaders: Headers,
-): Promise<ActionResult<{ response: "APPROVED" | "REJECTED" }>> {
-  if (isDemoMode()) return fail(DEMO_TRACKING_READ_ONLY);
-  if (!isTrackingTokenFormat(token)) return fail(ORDER_NOT_FOUND);
+): Promise<string | null> {
+  if (isDemoMode()) return DEMO_TRACKING_READ_ONLY;
+  if (!isTrackingTokenFormat(token)) return ORDER_NOT_FOUND;
 
   const [tokenAttempts, ipAttempts] = await Promise.all([
     hitRateLimit(`quote:token:${token}`, TRACKING_WINDOW_SECONDS),
@@ -276,13 +367,29 @@ export async function respondToQuote(
     tokenAttempts > MAX_RESPONSES_PER_TOKEN ||
     ipAttempts > MAX_RESPONSES_PER_IP
   ) {
-    return fail(TOO_MANY_ATTEMPTS);
+    return TOO_MANY_ATTEMPTS;
   }
 
   if (!verifyTrackingAccess(accessCookie, token, trackingSecret())) {
-    return fail(ACCESS_EXPIRED);
+    return ACCESS_EXPIRED;
   }
-  const order = await findOrderByTrackingToken(token);
+  return null;
+}
+
+/**
+ * El cliente aprueba o rechaza la cotización desde la consulta (HU-27).
+ * Exige la cookie de acceso de ese enlace, limita los intentos, valida la
+ * transición con la máquina de estados y solo responde una vez.
+ */
+export async function respondToQuote(
+  token: string,
+  accessCookie: string | undefined,
+  input: QuoteResponseInput,
+  requestHeaders: Headers,
+): Promise<ActionResult<{ response: "APPROVED" | "REJECTED" }>> {
+  const denied = await checkClientResponse(token, accessCookie, requestHeaders);
+  if (denied) return fail(denied);
+  const order = await orderRepository.findOrderByTrackingToken(token);
   if (!order) return fail(ORDER_NOT_FOUND);
 
   const stored = await quoteRepository.findLatestQuote(order.id);
@@ -332,6 +439,66 @@ export async function respondToQuote(
   return ok({ response: approve ? "APPROVED" : "REJECTED" });
 }
 
+// ── Respuesta del cliente a la cotización de la marca (HU-28) ──
+
+/**
+ * El cliente aprueba o rechaza la cotización externa de la marca desde la
+ * consulta (HU-28). Mismas reglas que la HU-27: cookie de acceso, límite de
+ * intentos, una sola vez y nada en el modo demo. En ambos casos la orden pasa
+ * a LISTO_ENTREGA_GARANTIA (criterio 3); el monto a pagar lo calcula el
+ * servidor con las tarifas de la orden (criterio 4).
+ */
+export async function respondToStaQuote(
+  token: string,
+  accessCookie: string | undefined,
+  input: StaQuoteResponseInput,
+  requestHeaders: Headers,
+): Promise<ActionResult<{ response: "APPROVED" | "REJECTED" }>> {
+  const denied = await checkClientResponse(token, accessCookie, requestHeaders);
+  if (denied) return fail(denied);
+  const order = await orderRepository.findOrderByTrackingToken(token);
+  if (!order) return fail(ORDER_NOT_FOUND);
+
+  if (
+    order.staQuoteResponse === "APPROVED" ||
+    order.staQuoteResponse === "REJECTED"
+  ) {
+    return fail(QUOTE_ALREADY_ANSWERED);
+  }
+  if (
+    order.status !== "ESPERANDO_APROB_STA" ||
+    order.staQuoteResponse !== "PENDING" ||
+    !order.staQuoteAmount
+  ) {
+    return fail(NO_QUOTE_TO_ANSWER);
+  }
+
+  const approve = input.decision === "APPROVE";
+  const transition = resolveTransition(
+    order.status,
+    approve ? "APPROVE_QUOTE" : "REJECT_QUOTE",
+    "CLIENTE",
+  );
+  if (!transition.ok) return fail(NO_QUOTE_TO_ANSWER);
+
+  const amounts = await brandQuoteAmounts(order, order.staQuoteAmount);
+  const due = approve ? amounts.approveTotalCents : amounts.rejectTotalCents;
+  const outcome = await orderRepository.respondToStaQuote({
+    orderId: order.id,
+    toStatus: transition.to,
+    response: approve ? "APPROVED" : "REJECTED",
+    detail: approve
+      ? `Cotización de la marca aprobada: reparación ${formatPEN(amounts.repairCents)} + gestión ${formatPEN(amounts.managementCents)} = ${formatPEN(due)}.`
+      : `Cotización de la marca rechazada (reparación ${formatPEN(amounts.repairCents)}). Paga solo la gestión: ${formatPEN(due)}.`,
+    statusDetail: approve
+      ? "El cliente aprobó la cotización de la marca desde la consulta."
+      : "El cliente rechazó la cotización de la marca desde la consulta.",
+  });
+  if (outcome === "answered") return fail(QUOTE_ALREADY_ANSWERED);
+  if (outcome === "changed") return fail(NO_QUOTE_TO_ANSWER);
+  return ok({ response: approve ? "APPROVED" : "REJECTED" });
+}
+
 /**
  * Compara el documento escrito con el del titular. Si coincide, devuelve el
  * valor de la cookie de acceso. Limita los intentos por enlace y por IP.
@@ -356,7 +523,7 @@ export async function verifyTrackingDocument(
     return fail(TOO_MANY_ATTEMPTS);
   }
 
-  const order = await findOrderByTrackingToken(token);
+  const order = await orderRepository.findOrderByTrackingToken(token);
   if (!order) return fail(ORDER_NOT_FOUND);
   if (order.customer.documentNumber !== input.document) {
     return fail(DOCUMENT_MISMATCH, { document: DOCUMENT_MISMATCH });

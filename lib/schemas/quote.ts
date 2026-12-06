@@ -119,3 +119,13 @@ export const quoteResponseSchema = z.object({
 });
 
 export type QuoteResponseInput = z.infer<typeof quoteResponseSchema>;
+
+/**
+ * Respuesta del cliente a la cotización externa de la marca (HU-28): solo
+ * aprobar o rechazar; el monto lo pone la tienda, no el navegador.
+ */
+export const staQuoteResponseSchema = quoteResponseSchema.pick({
+  decision: true,
+});
+
+export type StaQuoteResponseInput = z.infer<typeof staQuoteResponseSchema>;

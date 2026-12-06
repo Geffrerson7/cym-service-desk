@@ -8,7 +8,12 @@ import {
   verifyTrackingAccess,
 } from "@/lib/tracking-access";
 
-const orderRepo = vi.hoisted(() => ({ findOrderByTrackingToken: vi.fn() }));
+const orderRepo = vi.hoisted(() => ({
+  findOrderByTrackingToken: vi.fn(),
+  respondToStaQuote: vi.fn(),
+}));
+const settings = vi.hoisted(() => ({ getGlobalTariffs: vi.fn() }));
+vi.mock("@/services/settings", () => settings);
 const rateLimit = vi.hoisted(() => ({
   hitRateLimit: vi.fn(),
   resetRateLimit: vi.fn(),
@@ -32,6 +37,7 @@ const {
   QUOTE_ALREADY_ANSWERED,
   resolveSelections,
   respondToQuote,
+  respondToStaQuote,
   STA_PENDING_NOTE,
   STA_SENT_NOTE,
   verifyTrackingDocument,
@@ -41,7 +47,14 @@ const SECRET = "secreto-de-prueba";
 const TOKEN = generateTrackingToken();
 
 function storedOrder(
-  overrides: { status?: OrderStatus; staSentAt?: Date | null } = {},
+  overrides: {
+    status?: OrderStatus;
+    staSentAt?: Date | null;
+    staQuoteAmount?: { toFixed(digits: number): string } | null;
+    staQuoteResponse?: "PENDING" | "APPROVED" | "REJECTED" | null;
+    staQuoteRespondedAt?: Date | null;
+    managementFeeOverride?: { toFixed(digits: number): string } | null;
+  } = {},
 ) {
   return {
     id: "o1",
@@ -52,6 +65,11 @@ function storedOrder(
     brand: "HP",
     model: "Pavilion 15",
     staSentAt: overrides.staSentAt ?? null,
+    staQuoteAmount: overrides.staQuoteAmount ?? null,
+    staQuoteResponse: overrides.staQuoteResponse ?? null,
+    staQuoteRespondedAt: overrides.staQuoteRespondedAt ?? null,
+    diagnosisFeeOverride: null,
+    managementFeeOverride: overrides.managementFeeOverride ?? null,
     equipmentType: { name: "Laptop" },
     customer: { documentNumber: "12345678" },
     branch: {
@@ -71,6 +89,12 @@ beforeEach(() => {
   rateLimit.resetRateLimit.mockResolvedValue(undefined);
   quoteRepo.findLatestQuote.mockResolvedValue(null);
   quoteRepo.respondToQuote.mockResolvedValue("ok");
+  orderRepo.respondToStaQuote.mockResolvedValue("ok");
+  settings.getGlobalTariffs.mockResolvedValue({
+    minDiagnosisFeeCents: 3000,
+    managementFeeCents: 5000,
+    serviceWarrantyDays: 60,
+  });
 });
 
 afterEach(() => {
@@ -131,6 +155,7 @@ describe("getTrackingView (HU-20)", () => {
         },
         quote: null,
         quotePreparing: false,
+        brandQuote: null,
       },
     });
     // Criterio 5: nunca viaja el documento del titular.
@@ -567,6 +592,210 @@ describe("respondToQuote (HU-27)", () => {
         { decision: "REJECT", selections: [] },
         headers,
       ),
+    ).resolves.toEqual({ ok: false, error: DEMO_TRACKING_READ_ONLY });
+    expect(rateLimit.hitRateLimit).not.toHaveBeenCalled();
+  });
+});
+
+// ── Cotización externa de la marca (HU-28) ─────────────────────
+
+function brandQuoted(
+  overrides: Parameters<typeof storedOrder>[0] = {},
+): ReturnType<typeof storedOrder> {
+  return storedOrder({
+    status: "ESPERANDO_APROB_STA",
+    staSentAt: new Date("2026-12-03T00:00:00Z"),
+    staQuoteAmount: decimal("350.00"),
+    staQuoteResponse: "PENDING",
+    ...overrides,
+  });
+}
+
+describe("getTrackingView con la cotización de la marca (HU-28)", () => {
+  const access = () => createTrackingAccess(TOKEN, SECRET);
+
+  it("muestra la reparación de la marca más la gestión (criterio 2)", async () => {
+    orderRepo.findOrderByTrackingToken.mockResolvedValue(brandQuoted());
+    const view = await getTrackingView(TOKEN, access());
+    if (view.status !== "ok") throw new Error("Se esperaba la consulta.");
+    expect(view.order.status).toBe("WAITING_APPROVAL");
+    expect(view.order.brandQuote).toEqual({
+      response: "PENDING",
+      respondedOn: null,
+      repairCents: 35000,
+      managementCents: 5000,
+      approveTotalCents: 40000,
+      rejectTotalCents: 5000,
+      canRespond: true,
+      readOnlyNote: null,
+    });
+    expect(view.order.quote).toBeNull();
+    expect(view.order.quotePreparing).toBe(false);
+  });
+
+  it("usa el monto de gestión ajustado para esa orden", async () => {
+    orderRepo.findOrderByTrackingToken.mockResolvedValue(
+      brandQuoted({ managementFeeOverride: decimal("0.00") }),
+    );
+    const view = await getTrackingView(TOKEN, access());
+    if (view.status !== "ok") throw new Error("Se esperaba la consulta.");
+    expect(view.order.brandQuote).toMatchObject({
+      managementCents: 0,
+      approveTotalCents: 35000,
+      rejectTotalCents: 0,
+    });
+  });
+
+  it("ya respondida se sigue mostrando, sin opción de responder (criterio 4)", async () => {
+    orderRepo.findOrderByTrackingToken.mockResolvedValue(
+      brandQuoted({
+        status: "LISTO_ENTREGA_GARANTIA",
+        staQuoteResponse: "REJECTED",
+        // 23:30 del 5 de diciembre en Lima = 04:30 UTC del día siguiente.
+        staQuoteRespondedAt: new Date("2026-12-06T04:30:00Z"),
+      }),
+    );
+    const view = await getTrackingView(TOKEN, access());
+    if (view.status !== "ok") throw new Error("Se esperaba la consulta.");
+    expect(view.order.status).toBe("READY");
+    expect(view.order.brandQuote).toMatchObject({
+      response: "REJECTED",
+      respondedOn: "05/12/2026",
+      rejectTotalCents: 5000,
+      canRespond: false,
+    });
+  });
+
+  it("en el modo demo se ve pero no se responde", async () => {
+    vi.stubEnv("DEMO_MODE", "true");
+    orderRepo.findOrderByTrackingToken.mockResolvedValue(brandQuoted());
+    const view = await getTrackingView(TOKEN, access());
+    if (view.status !== "ok") throw new Error("Se esperaba la consulta.");
+    expect(view.order.brandQuote).toMatchObject({
+      canRespond: false,
+      readOnlyNote: DEMO_TRACKING_READ_ONLY,
+    });
+  });
+
+  it("sin cotización de la marca no hay nada que mostrar", async () => {
+    orderRepo.findOrderByTrackingToken.mockResolvedValue(
+      storedOrder({ status: "ENVIADO_A_STA" }),
+    );
+    const view = await getTrackingView(TOKEN, access());
+    if (view.status !== "ok") throw new Error("Se esperaba la consulta.");
+    expect(view.order.brandQuote).toBeNull();
+    expect(settings.getGlobalTariffs).not.toHaveBeenCalled();
+  });
+
+  it("sin acceso no muestra montos", async () => {
+    orderRepo.findOrderByTrackingToken.mockResolvedValue(brandQuoted());
+    await expect(getTrackingView(TOKEN, undefined)).resolves.toEqual({
+      status: "locked",
+    });
+  });
+});
+
+describe("respondToStaQuote (HU-28)", () => {
+  const headers = new Headers({ "x-forwarded-for": "203.0.113.5" });
+  const access = () => createTrackingAccess(TOKEN, SECRET);
+
+  beforeEach(() => {
+    orderRepo.findOrderByTrackingToken.mockResolvedValue(brandQuoted());
+  });
+
+  it("al aprobar pasa a LISTO_ENTREGA_GARANTIA con reparación + gestión (criterios 3 y 4)", async () => {
+    await expect(
+      respondToStaQuote(TOKEN, access(), { decision: "APPROVE" }, headers),
+    ).resolves.toEqual({ ok: true, data: { response: "APPROVED" } });
+    expect(orderRepo.respondToStaQuote).toHaveBeenCalledWith({
+      orderId: "o1",
+      toStatus: "LISTO_ENTREGA_GARANTIA",
+      response: "APPROVED",
+      detail: expect.stringMatching(
+        /^Cotización de la marca aprobada: reparación S\/\s350\.00 \+ gestión S\/\s50\.00 = S\/\s400\.00\.$/,
+      ),
+      statusDetail:
+        "El cliente aprobó la cotización de la marca desde la consulta.",
+    });
+  });
+
+  it("al rechazar pasa a LISTO_ENTREGA_GARANTIA y paga solo la gestión (criterios 3 y 4)", async () => {
+    await expect(
+      respondToStaQuote(TOKEN, access(), { decision: "REJECT" }, headers),
+    ).resolves.toEqual({ ok: true, data: { response: "REJECTED" } });
+    expect(orderRepo.respondToStaQuote).toHaveBeenCalledWith(
+      expect.objectContaining({
+        toStatus: "LISTO_ENTREGA_GARANTIA",
+        response: "REJECTED",
+        detail: expect.stringMatching(/Paga solo la gestión: S\/\s50\.00\.$/),
+        statusDetail:
+          "El cliente rechazó la cotización de la marca desde la consulta.",
+      }),
+    );
+  });
+
+  it("sin la cookie de acceso de este enlace no responde", async () => {
+    const other = createTrackingAccess(generateTrackingToken(), SECRET);
+    for (const cookie of [undefined, other]) {
+      await expect(
+        respondToStaQuote(TOKEN, cookie, { decision: "REJECT" }, headers),
+      ).resolves.toEqual({ ok: false, error: ACCESS_EXPIRED });
+    }
+    expect(orderRepo.respondToStaQuote).not.toHaveBeenCalled();
+  });
+
+  it("no se puede responder dos veces", async () => {
+    orderRepo.findOrderByTrackingToken.mockResolvedValue(
+      brandQuoted({
+        status: "LISTO_ENTREGA_GARANTIA",
+        staQuoteResponse: "APPROVED",
+      }),
+    );
+    await expect(
+      respondToStaQuote(TOKEN, access(), { decision: "REJECT" }, headers),
+    ).resolves.toEqual({ ok: false, error: QUOTE_ALREADY_ANSWERED });
+
+    orderRepo.findOrderByTrackingToken.mockResolvedValue(brandQuoted());
+    orderRepo.respondToStaQuote.mockResolvedValue("answered");
+    await expect(
+      respondToStaQuote(TOKEN, access(), { decision: "REJECT" }, headers),
+    ).resolves.toEqual({ ok: false, error: QUOTE_ALREADY_ANSWERED });
+  });
+
+  it("solo en ESPERANDO_APROB_STA y con una cotización de la marca pendiente", async () => {
+    for (const order of [
+      storedOrder({ status: "ENVIADO_A_STA" }),
+      // La cotización interna (HU-27) no se responde por esta vía.
+      storedOrder({ status: "ESPERANDO_APROBACION" }),
+    ]) {
+      orderRepo.findOrderByTrackingToken.mockResolvedValue(order);
+      await expect(
+        respondToStaQuote(TOKEN, access(), { decision: "APPROVE" }, headers),
+      ).resolves.toEqual({ ok: false, error: NO_QUOTE_TO_ANSWER });
+    }
+    expect(orderRepo.respondToStaQuote).not.toHaveBeenCalled();
+  });
+
+  it("limita los intentos por enlace y por IP", async () => {
+    rateLimit.hitRateLimit.mockResolvedValueOnce(11).mockResolvedValueOnce(1);
+    await expect(
+      respondToStaQuote(TOKEN, access(), { decision: "APPROVE" }, headers),
+    ).resolves.toEqual({ ok: false, error: TOO_MANY_ATTEMPTS });
+    rateLimit.hitRateLimit.mockResolvedValueOnce(1).mockResolvedValueOnce(31);
+    await expect(
+      respondToStaQuote(TOKEN, access(), { decision: "APPROVE" }, headers),
+    ).resolves.toEqual({ ok: false, error: TOO_MANY_ATTEMPTS });
+    expect(rateLimit.hitRateLimit).toHaveBeenCalledWith(
+      `quote:token:${TOKEN}`,
+      900,
+    );
+    expect(orderRepo.respondToStaQuote).not.toHaveBeenCalled();
+  });
+
+  it("en el modo demo no responde", async () => {
+    vi.stubEnv("DEMO_MODE", "true");
+    await expect(
+      respondToStaQuote(TOKEN, access(), { decision: "APPROVE" }, headers),
     ).resolves.toEqual({ ok: false, error: DEMO_TRACKING_READ_ONLY });
     expect(rateLimit.hitRateLimit).not.toHaveBeenCalled();
   });
