@@ -29,6 +29,7 @@ import {
 } from "@/services/orders";
 
 import { NewOrderButton } from "./new-order-button";
+import { ReentryButton } from "./reentry-button";
 import { listQueryParams, type OrdersView, parseViewParam } from "./list-query";
 import { TechnicianBoard } from "./technician-board";
 
@@ -87,14 +88,22 @@ async function Orders({
         </h1>
         {isTechnician ? <ViewSwitch view={view} /> : null}
         {formOptions ? (
-          <NewOrderButton
-            options={formOptions}
-            disabled={
-              user.role === "DEMO" ||
-              formOptions.equipmentTypes.length === 0 ||
-              formOptions.branches?.length === 0
-            }
-          />
+          <div className="flex flex-wrap gap-3">
+            <ReentryButton
+              options={formOptions}
+              disabled={
+                user.role === "DEMO" || formOptions.branches?.length === 0
+              }
+            />
+            <NewOrderButton
+              options={formOptions}
+              disabled={
+                user.role === "DEMO" ||
+                formOptions.equipmentTypes.length === 0 ||
+                formOptions.branches?.length === 0
+              }
+            />
+          </div>
         ) : null}
       </div>
 
