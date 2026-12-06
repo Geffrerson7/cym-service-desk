@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   calculateSettlement,
   resolveOrderTariffs,
+  type SettlementSource,
+  settlementCaseFor,
 } from "@/services/settlement";
 
 // Montos en céntimos: 3500 = S/ 35.00.
@@ -223,5 +225,143 @@ describe("tarifas de la orden (ajuste por orden)", () => {
         managementFeeCents: 10.5,
       }),
     ).toThrow();
+  });
+});
+
+describe("caso de cobro según cómo terminó la orden (HU-32)", () => {
+  const base: SettlementSource = {
+    status: "LISTO_PARA_ENTREGA",
+    isReentry: false,
+    readyFrom: "EN_REPARACION",
+    staResolution: null,
+    staQuote: null,
+    items: [],
+  };
+  const service = {
+    type: "SERVICE" as const,
+    description: "Cambio de pantalla",
+    amountCents: 8000,
+  };
+  const part = {
+    type: "PART" as const,
+    description: "Pantalla 15.6",
+    amountCents: 30000,
+  };
+  const discard = {
+    type: "DISCARD" as const,
+    description: "Prueba de placa",
+    amountCents: 5000,
+  };
+
+  it("trabajo terminado: lo ejecutado y diagnóstico S/ 0 (criterio 1)", () => {
+    const settlementCase = settlementCaseFor({
+      ...base,
+      items: [service, part],
+    });
+    expect(settlementCase).toEqual({
+      kind: "REPAIR_EXECUTED",
+      executed: [
+        { description: "Servicio: Cambio de pantalla", amountCents: 8000 },
+        { description: "Repuesto: Pantalla 15.6", amountCents: 30000 },
+      ],
+    });
+    if (!settlementCase) return;
+    expect(calculateSettlement(settlementCase, tariffs)).toEqual({
+      lines: [
+        { concept: "Diagnóstico", amountCents: 0 },
+        { concept: "Servicio: Cambio de pantalla", amountCents: 8000 },
+        { concept: "Repuesto: Pantalla 15.6", amountCents: 30000 },
+      ],
+      totalCents: 38000,
+    });
+  });
+
+  it("sin lo registrado por el técnico no hay cálculo (orden anterior a la HU-31)", () => {
+    expect(settlementCaseFor(base)).toBeNull();
+  });
+
+  it.each([
+    ["sin solución", "EN_DIAGNOSTICO", "NO_SOLUTION"],
+    ["cotización rechazada", "ESPERANDO_APROBACION", "QUOTE_REJECTED"],
+  ] as const)(
+    "%s: diagnóstico, o solo el descarte si lo hubo (criterio 2)",
+    (_case, readyFrom, kind) => {
+      expect(settlementCaseFor({ ...base, readyFrom })).toEqual({
+        kind,
+        discardWork: null,
+      });
+      expect(
+        settlementCaseFor({ ...base, readyFrom, items: [discard] }),
+      ).toEqual({
+        kind,
+        discardWork: {
+          description: "Trabajo de descarte: Prueba de placa",
+          amountCents: 5000,
+        },
+      });
+    },
+  );
+
+  it("reingreso: solo los repuestos nuevos; solucionado o con repuestos rechazados, S/ 0 (criterio 3)", () => {
+    expect(
+      settlementCaseFor({ ...base, isReentry: true, items: [service, part] }),
+    ).toEqual({
+      kind: "SERVICE_WARRANTY_REENTRY",
+      newParts: [
+        { description: "Repuesto: Pantalla 15.6", amountCents: 30000 },
+      ],
+    });
+    for (const readyFrom of [
+      "REINGRESO_GARANTIA_SERV",
+      "ESPERANDO_APROBACION",
+    ] as const) {
+      expect(
+        settlementCaseFor({ ...base, isReentry: true, readyFrom }),
+      ).toEqual({ kind: "SERVICE_WARRANTY_REENTRY", newParts: [] });
+    }
+  });
+
+  it("garantía: según la respuesta de la marca (criterio 4) y la cotización externa", () => {
+    const warranty = {
+      ...base,
+      status: "LISTO_ENTREGA_GARANTIA" as const,
+      readyFrom: null,
+    };
+    expect(
+      settlementCaseFor({ ...warranty, staResolution: "WARRANTY_APPROVED" }),
+    ).toEqual({ kind: "WARRANTY_APPROVED" });
+    expect(
+      settlementCaseFor({ ...warranty, staResolution: "USER_FAULT" }),
+    ).toEqual({ kind: "USER_FAULT" });
+    expect(
+      settlementCaseFor({
+        ...warranty,
+        staResolution: "EXTERNAL_QUOTE",
+        staQuote: { amountCents: 35000, response: "APPROVED" },
+      }),
+    ).toEqual({ kind: "STA_QUOTE_APPROVED", staQuoteCents: 35000 });
+    expect(
+      settlementCaseFor({
+        ...warranty,
+        staResolution: "EXTERNAL_QUOTE",
+        staQuote: { amountCents: 35000, response: "REJECTED" },
+      }),
+    ).toEqual({ kind: "STA_QUOTE_REJECTED" });
+  });
+
+  it("entregada se sigue calculando; en proceso o cerrada con nota de crédito, no", () => {
+    expect(
+      settlementCaseFor({ ...base, status: "ENTREGADO", items: [service] }),
+    ).toMatchObject({ kind: "REPAIR_EXECUTED" });
+    expect(
+      settlementCaseFor({ ...base, status: "EN_REPARACION", items: [service] }),
+    ).toBeNull();
+    expect(
+      settlementCaseFor({
+        ...base,
+        status: "CERRADO_NOTA_CREDITO",
+        staResolution: "CREDIT_NOTE",
+      }),
+    ).toBeNull();
   });
 });

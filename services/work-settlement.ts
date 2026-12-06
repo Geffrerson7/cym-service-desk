@@ -1,7 +1,7 @@
 // Liquidación del trabajo (HU-31): lo que el técnico ejecutó al terminar la
 // reparación, o el trabajo de descarte de una orden sin solución o con la
-// cotización rechazada. El cálculo de lo que se cobra está en
-// services/settlement.ts (HU-32); aquí solo se registra lo realizado.
+// cotización rechazada. Y lo que se cobra (HU-32): el caso y el cálculo
+// están en services/settlement.ts; aquí se arman con los datos de la orden.
 
 import type {
   OrderStatus,
@@ -22,6 +22,14 @@ import {
   FORBIDDEN,
 } from "@/services/authorization";
 import { resolveTransition } from "@/services/order-state-machine";
+import { getGlobalTariffs } from "@/services/settings";
+import {
+  calculateSettlement,
+  resolveOrderTariffs,
+  SETTLEMENT_CASE_LABELS,
+  type SettlementLine,
+  settlementCaseFor,
+} from "@/services/settlement";
 
 const ORDER_NOT_FOUND = "La orden no existe.";
 export const NOT_IN_REPAIR =
@@ -331,4 +339,98 @@ export async function getOrderSettlement(
       : null,
     canEditDiscard,
   };
+}
+
+// ── Lo que se cobra (HU-32) ────────────────────────────────────
+
+export type OrderCharges =
+  /** Caso, concepto por concepto y total (criterio 5). */
+  | {
+      status: "ready";
+      caseLabel: string;
+      lines: SettlementLine[];
+      totalCents: number;
+    }
+  /** Lista, pero sin lo que registra el técnico (orden anterior a la HU-31). */
+  | { status: "missing" };
+
+/**
+ * Lo que se cobra al entregar, según cómo terminó la orden y con sus tarifas
+ * (la global o el ajuste de la orden). null si todavía no está lista.
+ */
+async function chargesFor(
+  order: SettlementOrder,
+): Promise<OrderCharges | null> {
+  const settlementCase = settlementCaseFor({
+    status: order.status,
+    isReentry: order.originalOrderId !== null,
+    readyFrom: order.events[0]?.fromStatus ?? null,
+    staResolution: order.staResolution,
+    staQuote:
+      order.staQuoteAmount && order.staQuoteResponse
+        ? {
+            amountCents: decimalToCents(order.staQuoteAmount),
+            response: order.staQuoteResponse,
+          }
+        : null,
+    items: order.settlementItems.map((item) => ({
+      type: item.type,
+      description: item.description,
+      amountCents: decimalToCents(item.price),
+    })),
+  });
+  if (!settlementCase) {
+    const ready =
+      order.status === "LISTO_PARA_ENTREGA" ||
+      order.status === "LISTO_ENTREGA_GARANTIA" ||
+      order.status === "ENTREGADO";
+    return ready ? { status: "missing" } : null;
+  }
+
+  const tariffs = resolveOrderTariffs(await getGlobalTariffs(), {
+    diagnosisFeeCents:
+      order.diagnosisFeeOverride !== null
+        ? decimalToCents(order.diagnosisFeeOverride)
+        : null,
+    managementFeeCents:
+      order.managementFeeOverride !== null
+        ? decimalToCents(order.managementFeeOverride)
+        : null,
+  });
+  const settlement = calculateSettlement(settlementCase, tariffs);
+  return {
+    status: "ready",
+    caseLabel: SETTLEMENT_CASE_LABELS[settlementCase.kind],
+    lines: settlement.lines,
+    totalCents: settlement.totalCents,
+  };
+}
+
+/**
+ * Liquidación de la orden para el detalle (HU-32): para los administradores
+ * que pueden verla (y DEMO). El técnico ve lo que registró, no el cobro.
+ * null si no corresponde mostrarla.
+ */
+export async function getOrderCharges(
+  user: SessionUser,
+  orderId: string,
+): Promise<OrderCharges | null> {
+  if (user.role === "TECNICO") return null;
+  const order = await settlementRepository.findOrderForSettlement(orderId);
+  if (!order || !canViewOrder(user, order)) return null;
+  return chargesFor(order);
+}
+
+/**
+ * Total a pagar que ve el cliente en su consulta (HU-32, criterio 5). Solo
+ * lo usa services/tracking.ts después de verificar el acceso del cliente.
+ * null si no hay un total que mostrar.
+ */
+export async function getAmountDueForTracking(
+  orderId: string,
+): Promise<number | null> {
+  const order = await settlementRepository.findOrderForSettlement(orderId);
+  if (!order) return null;
+  const charges = await chargesFor(order);
+  return charges?.status === "ready" ? charges.totalCents : null;
 }

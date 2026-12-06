@@ -16,6 +16,12 @@ export function findOrderForSettlement(orderId: string) {
       branchId: true,
       technicianId: true,
       originalOrderId: true,
+      // Cómo terminó en la marca y las tarifas propias (HU-32).
+      staResolution: true,
+      staQuoteAmount: true,
+      staQuoteResponse: true,
+      diagnosisFeeOverride: true,
+      managementFeeOverride: true,
       quotes: {
         orderBy: { createdAt: "desc" },
         take: 1,

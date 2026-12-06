@@ -11,12 +11,22 @@ const settlementRepo = vi.hoisted(() => ({
   saveDiscardWork: vi.fn(),
 }));
 vi.mock("@/repositories/settlement-repository", () => settlementRepo);
+const settings = vi.hoisted(() => ({
+  getGlobalTariffs: vi.fn(async () => ({
+    minDiagnosisFeeCents: 3000,
+    managementFeeCents: 5000,
+    serviceWarrantyDays: 60,
+  })),
+}));
+vi.mock("@/services/settings", () => settings);
 
 const {
   DISCARD_NOT_ALLOWED,
   DISCARD_UNCHANGED,
   finishWork,
+  getAmountDueForTracking,
   getFinishWorkForm,
+  getOrderCharges,
   getOrderSettlement,
   INVALID_EXECUTED_OPTION,
   NO_DISCARD_TO_REMOVE,
@@ -422,5 +432,79 @@ describe("getOrderSettlement (HU-31, criterio 5)", () => {
       canEditDiscard: true,
     });
     await expect(getOrderSettlement(branchAdmin, "o1")).resolves.toBeNull();
+  });
+});
+
+describe("getOrderCharges y getAmountDueForTracking (HU-32)", () => {
+  const ready = {
+    ...inRepair,
+    status: "LISTO_PARA_ENTREGA",
+    staResolution: null,
+    staQuoteAmount: null,
+    staQuoteResponse: null,
+    diagnosisFeeOverride: null,
+    managementFeeOverride: null,
+    events: [{ fromStatus: "EN_DIAGNOSTICO" }],
+    settlementItems: [],
+  };
+
+  it("sin solución cobra el diagnóstico global; con ajuste de la orden, ese (criterio 2)", async () => {
+    settlementRepo.findOrderForSettlement.mockResolvedValue(ready);
+    await expect(getOrderCharges(branchAdmin, "o1")).resolves.toEqual({
+      status: "ready",
+      caseLabel: "Equipo sin solución",
+      lines: [{ concept: "Diagnóstico", amountCents: 3000 }],
+      totalCents: 3000,
+    });
+
+    settlementRepo.findOrderForSettlement.mockResolvedValue({
+      ...ready,
+      diagnosisFeeOverride: decimal(0),
+    });
+    await expect(getAmountDueForTracking("o1")).resolves.toBe(0);
+  });
+
+  it("falla de usuario cobra la gestión de la orden (criterio 4)", async () => {
+    settlementRepo.findOrderForSettlement.mockResolvedValue({
+      ...ready,
+      status: "LISTO_ENTREGA_GARANTIA",
+      staResolution: "USER_FAULT",
+      managementFeeOverride: decimal(80),
+      events: [],
+    });
+    await expect(getOrderCharges(branchAdmin, "o1")).resolves.toEqual({
+      status: "ready",
+      caseLabel: "Falla de usuario según la marca",
+      lines: [{ concept: "Gestión de garantía", amountCents: 8000 }],
+      totalCents: 8000,
+    });
+  });
+
+  it("orden terminada sin lo ejecutado: avisa que falta; el cliente no ve monto", async () => {
+    settlementRepo.findOrderForSettlement.mockResolvedValue({
+      ...ready,
+      events: [{ fromStatus: "EN_REPARACION" }],
+    });
+    await expect(getOrderCharges(branchAdmin, "o1")).resolves.toEqual({
+      status: "missing",
+    });
+    await expect(getAmountDueForTracking("o1")).resolves.toBeNull();
+  });
+
+  it("en proceso no hay liquidación; el técnico y otras sucursales no la ven", async () => {
+    settlementRepo.findOrderForSettlement.mockResolvedValue({
+      ...ready,
+      status: "EN_REPARACION",
+    });
+    await expect(getOrderCharges(branchAdmin, "o1")).resolves.toBeNull();
+
+    settlementRepo.findOrderForSettlement.mockResolvedValue(ready);
+    await expect(getOrderCharges(technician, "o1")).resolves.toBeNull();
+    await expect(
+      getOrderCharges({ ...branchAdmin, branchId: "b9" }, "o1"),
+    ).resolves.toBeNull();
+    await expect(getOrderCharges(demo, "o1")).resolves.toMatchObject({
+      status: "ready",
+    });
   });
 });
