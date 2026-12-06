@@ -29,6 +29,21 @@ export function centsToDecimalString(cents: number): string {
   return `${soles}.${rest}`;
 }
 
+/** Mayor monto que cabe en una columna Decimal(10, 2): 99,999,999.99. */
+export const MAX_DECIMAL_CENTS = 9_999_999_999;
+
+/**
+ * Columna Decimal(10, 2) leída de la base (Prisma.Decimal) → céntimos.
+ * Recibe cualquier valor con toFixed para no importar Prisma fuera de su capa.
+ */
+export function decimalToCents(value: { toFixed(digits: number): string }) {
+  const cents = parseMoneyToCents(value.toFixed(2));
+  if (cents === null) {
+    throw new RangeError("Monto inválido en la base (se espera no negativo).");
+  }
+  return cents;
+}
+
 /** Formato de moneda de Perú: 123450 → "S/ 1,234.50". */
 export function formatPEN(cents: number): string {
   assertCents(cents);
