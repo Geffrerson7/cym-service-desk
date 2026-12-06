@@ -27,7 +27,15 @@ suite("customer-repository: búsqueda de clientes (Postgres)", async () => {
   const marker = randomUUID().slice(0, 8);
   const dni = String(Math.floor(10_000_000 + Math.random() * 89_999_999));
   const whatsapp = `9${String(Math.floor(Math.random() * 100_000_000)).padStart(8, "0")}`;
-  const ids = { person: "", company: "" };
+  const ids = {
+    person: "",
+    company: "",
+    branch: "",
+    equipmentType: "",
+    admin: randomUUID(),
+  };
+  const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  const prefix = `C${letters[Math.floor(Math.random() * 26)]}${letters[Math.floor(Math.random() * 26)]}`;
 
   async function search(query: string) {
     const found = await repo.listCustomers(parseCustomerSearch(query), {
@@ -63,6 +71,12 @@ suite("customer-repository: búsqueda de clientes (Postgres)", async () => {
   });
 
   afterAll(async () => {
+    await prisma.serviceOrder.deleteMany({ where: { customerId: ids.person } });
+    if (ids.branch) await prisma.branch.delete({ where: { id: ids.branch } });
+    if (ids.equipmentType) {
+      await prisma.equipmentType.delete({ where: { id: ids.equipmentType } });
+    }
+    await prisma.user.deleteMany({ where: { id: ids.admin } });
     await prisma.customer.deleteMany({
       where: { id: { in: [ids.person, ids.company] } },
     });
@@ -98,5 +112,62 @@ suite("customer-repository: búsqueda de clientes (Postgres)", async () => {
       take: 1,
     });
     expect(found?._count.orders).toBe(0);
+  });
+
+  it("lista las órdenes del cliente de la más reciente a la más antigua (HU-22)", async () => {
+    await prisma.branch.deleteMany({ where: { prefix } });
+    ids.branch = (
+      await prisma.branch.create({
+        data: {
+          name: `Prueba ${prefix}`,
+          prefix,
+          address: "—",
+          whatsapp: "900000000",
+        },
+      })
+    ).id;
+    ids.equipmentType = (
+      await prisma.equipmentType.create({
+        data: { name: `Prueba ${randomUUID()}` },
+      })
+    ).id;
+    await prisma.user.create({
+      data: {
+        id: ids.admin,
+        name: "Admin Prueba",
+        email: `${ids.admin}@prueba.test`,
+        role: "ADMIN_SUCURSAL",
+        branchId: ids.branch,
+      },
+    });
+    const received = ["2026-11-01T15:00:00Z", "2026-12-01T15:00:00Z"];
+    for (const [index, receivedAt] of received.entries()) {
+      await prisma.serviceOrder.create({
+        data: {
+          number: `${prefix}-${String(index + 1).padStart(6, "0")}`,
+          trackingToken: randomUUID(),
+          type: "SERVICE",
+          status: "INGRESADO",
+          receivedAt: new Date(receivedAt),
+          branchId: ids.branch,
+          customerId: ids.person,
+          createdById: ids.admin,
+          equipmentTypeId: ids.equipmentType,
+          reportedFault: "Prueba",
+        },
+      });
+    }
+
+    expect(await repo.countCustomerOrders(ids.person)).toBe(2);
+    const orders = await repo.listCustomerOrders(ids.person, {
+      skip: 0,
+      take: 10,
+    });
+    expect(orders.map((order) => order.number)).toEqual([
+      `${prefix}-000002`,
+      `${prefix}-000001`,
+    ]);
+    expect(orders[0]?.branch.name).toBe(`Prueba ${prefix}`);
+    expect(await repo.countCustomerOrders(ids.company)).toBe(0);
   });
 });

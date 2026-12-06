@@ -5,10 +5,14 @@ import type { SessionUser } from "@/services/auth";
 const customerRepo = vi.hoisted(() => ({
   countCustomers: vi.fn(),
   listCustomers: vi.fn(),
+  findCustomerById: vi.fn(),
+  countCustomerOrders: vi.fn(),
+  listCustomerOrders: vi.fn(),
 }));
 vi.mock("@/repositories/customer-repository", () => customerRepo);
 
-const { listCustomers } = await import("@/services/customers");
+const { getCustomerDetail, listCustomerOrders, listCustomers } =
+  await import("@/services/customers");
 
 const general: SessionUser = {
   id: "admin",
@@ -108,6 +112,113 @@ describe("listCustomers (HU-21)", () => {
     expect(result?.pagination.page).toBe(3);
     expect(customerRepo.listCustomers).toHaveBeenCalledWith(undefined, {
       skip: 20,
+      take: 10,
+    });
+  });
+});
+
+const customerRow = {
+  id: "c1",
+  documentType: "DNI",
+  documentNumber: "45678912",
+  name: "María Pérez",
+  whatsapp: "987654321",
+  email: "maria@correo.pe",
+};
+
+function orderRow(id: string, branchId: string, technicianId: string | null) {
+  return {
+    id,
+    number: `${branchId.toUpperCase()}-${id}`,
+    status: "EN_DIAGNOSTICO",
+    receivedAt: new Date("2026-12-01T15:00:00Z"),
+    branchId,
+    technicianId,
+    brand: "Lenovo",
+    model: null,
+    branch: { name: branchId === "b1" ? "Trujillo Centro" : "Chimbote" },
+    equipmentType: { name: "Laptop" },
+  };
+}
+
+describe("getCustomerDetail (HU-22, criterio 1)", () => {
+  it("devuelve nombre, documento, WhatsApp y correo", async () => {
+    customerRepo.findCustomerById.mockResolvedValue(customerRow);
+    expect(await getCustomerDetail(branchAdmin, "c1")).toEqual({
+      status: "ok",
+      customer: customerRow,
+    });
+  });
+
+  it("un cliente inexistente es not_found", async () => {
+    customerRepo.findCustomerById.mockResolvedValue(null);
+    expect(await getCustomerDetail(general, "x")).toEqual({
+      status: "not_found",
+    });
+  });
+
+  it("el técnico no puede verlo y no se consulta la base", async () => {
+    expect(await getCustomerDetail(technicianUser, "c1")).toEqual({
+      status: "forbidden",
+    });
+    expect(customerRepo.findCustomerById).not.toHaveBeenCalled();
+  });
+});
+
+describe("listCustomerOrders (HU-22, criterios 1 a 3)", () => {
+  beforeEach(() => {
+    customerRepo.countCustomerOrders.mockResolvedValue(2);
+    customerRepo.listCustomerOrders.mockResolvedValue([
+      orderRow("o2", "b2", null),
+      orderRow("o1", "b1", "t1"),
+    ]);
+  });
+
+  it("muestra número, sucursal, equipo, estado y fecha en el orden del repositorio", async () => {
+    const result = await listCustomerOrders(general, "c1", 1);
+    expect(customerRepo.listCustomerOrders).toHaveBeenCalledWith("c1", {
+      skip: 0,
+      take: 10,
+    });
+    expect(result?.items[0]).toEqual({
+      number: "B2-o2",
+      branchName: "Chimbote",
+      equipment: "Laptop · Lenovo",
+      status: "EN_DIAGNOSTICO",
+      receivedAt: new Date("2026-12-01T15:00:00Z"),
+      href: "/ordenes/o2",
+    });
+  });
+
+  it("el administrador de sucursal abre solo las de su sucursal", async () => {
+    const result = await listCustomerOrders(branchAdmin, "c1", 1);
+    expect(result?.items.map((order) => order.href)).toEqual([
+      null,
+      "/ordenes/o1",
+    ]);
+  });
+
+  it("el resumen de otra sucursal no incluye el id de la orden", async () => {
+    const result = await listCustomerOrders(branchAdmin, "c1", 1);
+    expect(result?.items[0]).not.toHaveProperty("id");
+  });
+
+  it.each([general, demo])("$role abre todas", async (user) => {
+    const result = await listCustomerOrders(user, "c1", 1);
+    expect(result?.items.every((order) => order.href !== null)).toBe(true);
+  });
+
+  it("el técnico no ve el historial", async () => {
+    expect(await listCustomerOrders(technicianUser, "c1", 1)).toBeNull();
+    expect(customerRepo.listCustomerOrders).not.toHaveBeenCalled();
+  });
+
+  it("una página inexistente muestra la última", async () => {
+    customerRepo.countCustomerOrders.mockResolvedValue(12);
+    const result = await listCustomerOrders(general, "c1", 5);
+    expect(result?.pagination.page).toBe(2);
+    expect(customerRepo.listCustomerOrders).toHaveBeenCalledWith("c1", {
+      skip: 10,
       take: 10,
     });
   });
