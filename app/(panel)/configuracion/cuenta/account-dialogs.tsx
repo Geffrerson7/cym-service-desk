@@ -2,7 +2,8 @@
 
 import { type ChangeEvent, useActionState, useState } from "react";
 
-import { PencilIcon } from "@/components/icons/action-icons";
+import { KeyIcon, PencilIcon } from "@/components/icons/action-icons";
+import { CameraIcon } from "@/components/icons/user-icons";
 import { AvatarEditor } from "@/components/panel/avatar-editor";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -42,6 +43,7 @@ export function ChangePhotoButton({
         disabled={disabled}
         onClick={() => setOpen(true)}
       >
+        <CameraIcon className="size-4" />
         Cambiar foto
       </Button>
       <Dialog open={open} onClose={close} title="Foto de perfil">
@@ -192,6 +194,7 @@ export function ChangePasswordButton({
         onClick={() => setOpen(true)}
         className="self-start"
       >
+        <KeyIcon className="size-4" />
         Cambiar contraseña
       </Button>
       <Dialog
