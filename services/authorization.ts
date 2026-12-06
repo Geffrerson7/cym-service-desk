@@ -98,3 +98,16 @@ export function technicianScopeFor(
       return null;
   }
 }
+
+// ── Clientes (HU-21 a HU-23) ────────────────────────────────────
+
+/**
+ * Sección de Clientes: solo administradores (punto 8 de docs/prompt-1.md);
+ * DEMO la ve en solo lectura. Los clientes son globales: el ADMIN_SUCURSAL
+ * también ve a los que dejaron equipos en otra sucursal.
+ */
+export function canViewCustomers(role: Role): boolean {
+  return (
+    role === "ADMIN_GENERAL" || role === "ADMIN_SUCURSAL" || role === "DEMO"
+  );
+}

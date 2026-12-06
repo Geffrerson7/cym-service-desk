@@ -108,3 +108,9 @@ export function formatActiveOrders(count: number): string {
   if (count === 0) return "Sin órdenes activas";
   return count === 1 ? "1 orden activa" : `${count} órdenes activas`;
 }
+
+/** Cantidad de órdenes de un cliente (HU-21). */
+export function formatOrderCount(count: number): string {
+  if (count === 0) return "Sin órdenes";
+  return count === 1 ? "1 orden" : `${count} órdenes`;
+}

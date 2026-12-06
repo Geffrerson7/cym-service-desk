@@ -98,3 +98,16 @@ export const customerLookupSchema = z
     documentNumber: documentNumberSchema,
   })
   .superRefine(refineDocument);
+
+/** Filtros del listado de clientes (HU-21). Valores inválidos se ignoran. */
+export const customerFiltersSchema = z.object({
+  query: z
+    .string()
+    .trim()
+    .max(80)
+    .transform((value) => value || undefined)
+    .optional()
+    .catch(undefined),
+});
+
+export type CustomerFilters = z.infer<typeof customerFiltersSchema>;
