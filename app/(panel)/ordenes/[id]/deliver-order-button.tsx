@@ -2,6 +2,7 @@
 
 import { useActionState, useState } from "react";
 
+import { PackageIcon } from "@/components/icons/action-icons";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -42,6 +43,7 @@ export function DeliverOrderButton({
   return (
     <>
       <Button disabled={disabled} onClick={() => setOpen(true)}>
+        <PackageIcon className="size-4" />
         Registrar entrega
       </Button>
       <Dialog
