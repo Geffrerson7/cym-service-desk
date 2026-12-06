@@ -4,6 +4,7 @@ import {
   type ChangeEvent,
   useActionState,
   useEffect,
+  useRef,
   useState,
   useTransition,
 } from "react";
@@ -57,18 +58,28 @@ function emptyLine(): DirectLine {
 export function FinishWorkForm({
   order,
   onDone,
+  onModeChange,
 }: {
   order: { id: string; number: string; status: OrderStatus };
   onDone: () => void;
+  /** Avisa el modo al cargar: el servicio directo pide un modal más ancho. */
+  onModeChange?: (mode: FinishWorkData["mode"]) => void;
 }) {
   const [loaded, setLoaded] = useState<ActionResult<FinishWorkData> | null>(
     null,
   );
   const [, startLoading] = useTransition();
+  // La última función recibida, sin volver a cargar el formulario si cambia.
+  const modeChange = useRef(onModeChange);
+  useEffect(() => {
+    modeChange.current = onModeChange;
+  });
 
   useEffect(() => {
     startLoading(async () => {
-      setLoaded(await getFinishWorkFormAction(order.id));
+      const result = await getFinishWorkFormAction(order.id);
+      setLoaded(result);
+      if (result.ok) modeChange.current?.(result.data.mode);
     });
   }, [order.id]);
 
@@ -242,76 +253,68 @@ function FinishWorkFields({
                 return (
                   <li
                     key={line.key}
-                    className="flex flex-col gap-3 rounded-xl border border-line p-4"
+                    className="grid gap-3 rounded-xl border border-line p-4 md:grid-cols-[9rem_minmax(0,1fr)_9rem_auto] md:items-start"
                   >
-                    <div className="flex items-end gap-3">
-                      <div className="flex-1">
-                        <Select
-                          id={`${line.key}-type`}
-                          label={`${index + 1}. Tipo`}
-                          value={line.type}
-                          disabled={isPending}
-                          onChange={(event: ChangeEvent<HTMLSelectElement>) =>
-                            updateLine(index, {
-                              type:
-                                event.target.value === "PART"
-                                  ? "PART"
-                                  : "SERVICE",
-                            })
-                          }
-                        >
-                          <option value="SERVICE">Servicio</option>
-                          <option value="PART">Repuesto</option>
-                        </Select>
-                      </div>
-                      <IconButton
-                        icon="remove"
-                        label="Quitar línea"
-                        srContext={line.description || `${index + 1}`}
-                        tone="danger"
-                        disabled={isPending}
-                        onClick={() =>
-                          setLines((previous) =>
-                            previous.filter(
-                              (_, position) => position !== index,
-                            ),
-                          )
-                        }
-                      />
-                    </div>
-                    <div className="grid gap-3 sm:grid-cols-[1fr_10rem]">
-                      <Input
-                        id={`${line.key}-description`}
-                        label="Descripción"
-                        value={line.description}
-                        maxLength={200}
-                        required
-                        autoComplete="off"
-                        disabled={isPending}
-                        error={errorFor(`${base}.description`)}
-                        onBlur={() => touch(`${base}.description`)}
-                        onChange={(event) =>
-                          updateLine(index, { description: event.target.value })
-                        }
-                      />
-                      <Input
-                        id={`${line.key}-price`}
-                        label="Precio (S/)"
-                        value={line.price}
-                        inputMode="decimal"
-                        maxLength={12}
-                        required
-                        autoComplete="off"
-                        disabled={isPending}
-                        error={errorFor(`${base}.price`)}
-                        onBlur={() => touch(`${base}.price`)}
-                        onChange={(event) =>
-                          updateLine(index, {
-                            price: sanitizeMoneyInput(event.target.value),
-                          })
-                        }
-                      />
-                    </div>
+                    <Select
+                      id={`${line.key}-type`}
+                      label={`${index + 1}. Tipo`}
+                      value={line.type}
+                      disabled={isPending}
+                      onChange={(event: ChangeEvent<HTMLSelectElement>) =>
+                        updateLine(index, {
+                          type:
+                            event.target.value === "PART" ? "PART" : "SERVICE",
+                        })
+                      }
+                    >
+                      <option value="SERVICE">Servicio</option>
+                      <option value="PART">Repuesto</option>
+                    </Select>
+                    <Input
+                      id={`${line.key}-description`}
+                      label="Descripción"
+                      value={line.description}
+                      maxLength={200}
+                      required
+                      autoComplete="off"
+                      disabled={isPending}
+                      error={errorFor(`${base}.description`)}
+                      onBlur={() => touch(`${base}.description`)}
+                      onChange={(event) =>
+                        updateLine(index, { description: event.target.value })
+                      }
+                    />
+                    <Input
+                      id={`${line.key}-price`}
+                      label="Precio (S/)"
+                      value={line.price}
+                      inputMode="decimal"
+                      maxLength={12}
+                      required
+                      autoComplete="off"
+                      disabled={isPending}
+                      error={errorFor(`${base}.price`)}
+                      onBlur={() => touch(`${base}.price`)}
+                      onChange={(event) =>
+                        updateLine(index, {
+                          price: sanitizeMoneyInput(event.target.value),
+                        })
+                      }
+                    />
+                    {/* Alineado con los campos, debajo de sus etiquetas. */}
+                    <IconButton
+                      icon="remove"
+                      label="Quitar línea"
+                      srContext={line.description || `${index + 1}`}
+                      tone="danger"
+                      disabled={isPending}
+                      className="justify-self-end md:mt-6.5"
+                      onClick={() =>
+                        setLines((previous) =>
+                          previous.filter((_, position) => position !== index),
+                        )
+                      }
+                    />
                   </li>
                 );
               })}

@@ -57,6 +57,12 @@ export function TechnicianBoard({ board }: { board: Board }) {
   const [dragging, setDragging] = useState<BoardCard | null>(null);
   const [over, setOver] = useState<OrderStatus | null>(null);
   const [pending, setPending] = useState<PendingMove | null>(null);
+  // Servicio directo en "Trabajo terminado": líneas con descripción larga.
+  const [wide, setWide] = useState(false);
+  const closePending = () => {
+    setPending(null);
+    setWide(false);
+  };
 
   const validTargets = new Set(dragging?.moves.map((move) => move.to) ?? []);
 
@@ -224,7 +230,8 @@ export function TechnicianBoard({ board }: { board: Board }) {
 
       <Dialog
         open={pending !== null}
-        onClose={() => setPending(null)}
+        onClose={closePending}
+        size={wide ? "lg" : "md"}
         title={pending ? `Mover la orden ${pending.card.number}` : ""}
         description={
           pending
@@ -237,7 +244,8 @@ export function TechnicianBoard({ board }: { board: Board }) {
             order={pending.card}
             moves={pending.moves}
             target={pending.target}
-            onDone={() => setPending(null)}
+            onDone={closePending}
+            onWideChange={setWide}
           />
         ) : null}
       </Dialog>

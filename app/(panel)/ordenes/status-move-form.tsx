@@ -32,6 +32,7 @@ export function StatusMoveForm({
   target,
   legend,
   onDone,
+  onWideChange,
 }: {
   /** La orden tal como la vio la persona (su estado es el esperado). */
   order: { id: string; number: string; status: OrderStatus };
@@ -41,6 +42,8 @@ export function StatusMoveForm({
   /** Pregunta sobre las opciones; por defecto se deduce del destino. */
   legend?: string;
   onDone: () => void;
+  /** "Trabajo terminado" en un servicio directo pide un modal más ancho. */
+  onWideChange?: (wide: boolean) => void;
 }) {
   const toast = useToast();
   const [action, setAction] = useState(
@@ -71,7 +74,13 @@ export function StatusMoveForm({
   const detailError = errorFor("detail");
 
   if (selected?.action === "FINISH_WORK") {
-    return <FinishWorkForm order={card} onDone={onDone} />;
+    return (
+      <FinishWorkForm
+        order={card}
+        onDone={onDone}
+        onModeChange={(mode) => onWideChange?.(mode === "DIRECT")}
+      />
+    );
   }
 
   return (
