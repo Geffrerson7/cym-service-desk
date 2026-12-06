@@ -153,6 +153,16 @@ describe("trackingSteps", () => {
     ]);
   });
 
+  it("con nota de crédito indica acercarse a la sucursal (HU-29)", () => {
+    const last = trackingSteps({ ...base, status: "CREDIT_NOTE" }).at(-1);
+    expect(last).toMatchObject({
+      key: "CREDIT_NOTE",
+      label: "Cerrado con nota de crédito",
+      check: true,
+    });
+    expect(last?.note).toContain("Acércate a la sucursal");
+  });
+
   it("los pasos pendientes no llevan check ni nota", () => {
     for (const step of trackingSteps(base).slice(2)) {
       expect(step).toMatchObject({ check: false, note: null });
