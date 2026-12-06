@@ -103,3 +103,19 @@ export const quoteSchema = z
 
 export type QuoteFormValues = z.input<typeof quoteSchema>;
 export type QuoteInput = z.output<typeof quoteSchema>;
+
+/**
+ * Respuesta del cliente desde la consulta (HU-27). `selections` son las
+ * opciones elegidas en los repuestos con varias opciones; el servidor
+ * comprueba que pertenezcan a la cotización y que haya una por repuesto.
+ */
+export const quoteResponseSchema = z.object({
+  decision: z.enum(["APPROVE", "REJECT"], {
+    error: "Elige si apruebas o rechazas la cotización.",
+  }),
+  selections: z
+    .array(z.string().trim().min(1).max(64))
+    .max(MAX_QUOTE_ITEMS, { error: "Hay demasiadas opciones elegidas." }),
+});
+
+export type QuoteResponseInput = z.infer<typeof quoteResponseSchema>;
