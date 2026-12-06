@@ -8,14 +8,19 @@ import { Dialog } from "@/components/ui/dialog";
 import { useToast } from "@/components/ui/toast";
 import type { OrderFormOptions } from "@/services/orders";
 
-import { OrderForm } from "./order-form";
+import { type InitialCustomer, OrderForm } from "./order-form";
 
-/** "Nueva orden": abre el registro en un modal y, al guardar, abre su detalle. */
+/**
+ * "Nueva orden": abre el registro en un modal y, al guardar, abre su detalle.
+ * Desde el detalle de un cliente, el formulario se abre con sus datos (HU-22).
+ */
 export function NewOrderButton({
   options,
+  customer,
   disabled = false,
 }: {
   options: OrderFormOptions;
+  customer?: InitialCustomer;
   disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -37,6 +42,7 @@ export function NewOrderButton({
       >
         <OrderForm
           options={options}
+          initialCustomer={customer}
           onSuccess={(order) => {
             close();
             toast.success(`Orden ${order.number} registrada.`);

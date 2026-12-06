@@ -139,7 +139,14 @@ async function CustomersTable({
           <TBody>
             {customers.map((customer) => (
               <tr key={customer.id} className="hover:bg-muted">
-                <Td className="font-medium text-fg">{customer.name}</Td>
+                <Td>
+                  <Link
+                    href={`/clientes/${customer.id}`}
+                    className="rounded font-medium text-accent-ink underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card focus-visible:outline-none"
+                  >
+                    {customer.name}
+                  </Link>
+                </Td>
                 <Td>
                   <span className="text-fg-muted">{customer.documentType}</span>{" "}
                   <span className="font-mono">{customer.documentNumber}</span>
@@ -156,24 +163,26 @@ async function CustomersTable({
 
       <ul className="flex flex-col gap-3 md:hidden">
         {customers.map((customer) => (
-          <li
-            key={customer.id}
-            className="flex flex-col gap-1 rounded-xl border border-line bg-card p-4"
-          >
-            <span className="font-medium break-words text-fg">
-              {customer.name}
-            </span>
-            <span className="text-sm text-fg-muted">
-              {customer.documentType}{" "}
-              <span className="font-mono">{customer.documentNumber}</span>
-              {" · WhatsApp "}
-              <span className="font-mono">
-                {formatWhatsapp(customer.whatsapp)}
+          <li key={customer.id}>
+            <Link
+              href={`/clientes/${customer.id}`}
+              className="flex flex-col gap-1 rounded-xl border border-line bg-card p-4 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface focus-visible:outline-none"
+            >
+              <span className="font-medium break-words text-accent-ink">
+                {customer.name}
               </span>
-            </span>
-            <span className="text-sm text-fg-muted">
-              {formatOrderCount(customer.orderCount)}
-            </span>
+              <span className="text-sm text-fg-muted">
+                {customer.documentType}{" "}
+                <span className="font-mono">{customer.documentNumber}</span>
+                {" · WhatsApp "}
+                <span className="font-mono">
+                  {formatWhatsapp(customer.whatsapp)}
+                </span>
+              </span>
+              <span className="text-sm text-fg-muted">
+                {formatOrderCount(customer.orderCount)}
+              </span>
+            </Link>
           </li>
         ))}
       </ul>

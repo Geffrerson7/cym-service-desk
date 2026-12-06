@@ -79,19 +79,44 @@ type CustomerStatus = "idle" | "searching" | "found" | "official" | "new";
 
 type CreatedOrder = { id: string; number: string };
 
+/** Cliente ya registrado con el que se abre el formulario (HU-22, criterio 4). */
+export type InitialCustomer = {
+  documentType: DocumentType;
+  documentNumber: string;
+  name: string;
+  whatsapp: string;
+  email: string | null;
+};
+
 /** Registrar una orden (HU-04 a HU-07). Se usa dentro de un modal. */
 export function OrderForm({
   options,
+  initialCustomer,
   onSuccess,
   onCancel,
 }: {
   options: OrderFormOptions;
+  initialCustomer?: InitialCustomer;
   onSuccess: (order: CreatedOrder) => void;
   onCancel: () => void;
 }) {
-  const [values, setValues] = useState<Values>(EMPTY);
+  const [values, setValues] = useState<Values>(() =>
+    initialCustomer
+      ? {
+          ...EMPTY,
+          documentType: initialCustomer.documentType,
+          documentNumber: initialCustomer.documentNumber,
+          name: initialCustomer.name,
+          whatsapp: initialCustomer.whatsapp,
+          email: initialCustomer.email ?? "",
+        }
+      : EMPTY,
+  );
   const [photos, setPhotos] = useState<PickedPhoto[]>([]);
-  const [customerStatus, setCustomerStatus] = useState<CustomerStatus>("idle");
+  // Con un cliente registrado, sus datos ya están completos (como al buscarlo).
+  const [customerStatus, setCustomerStatus] = useState<CustomerStatus>(
+    initialCustomer ? "found" : "idle",
+  );
   const [, startLookup] = useTransition();
   const latestDocument = useRef("");
 

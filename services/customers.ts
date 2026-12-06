@@ -1,13 +1,16 @@
 // Sección de Clientes (HU-21, punto 8 de docs/prompt-1.md). Los clientes son
 // globales: cualquier administrador ve a todos, sin importar la sucursal.
 
-import type { CustomerDocumentType } from "@/generated/prisma/enums";
+import type {
+  CustomerDocumentType,
+  OrderStatus,
+} from "@/generated/prisma/enums";
 import { parseCustomerSearch } from "@/lib/customer-search";
 import { PAGE_SIZE, type Paginated, paginate } from "@/lib/pagination";
 import type { CustomerFilters } from "@/lib/schemas/customer";
 import * as customerRepository from "@/repositories/customer-repository";
 import type { SessionUser } from "@/services/auth";
-import { canViewCustomers } from "@/services/authorization";
+import { canViewCustomers, canViewOrder } from "@/services/authorization";
 
 export type CustomerListItem = {
   id: string;
@@ -49,6 +52,83 @@ export async function listCustomers(
       documentNumber: customer.documentNumber,
       whatsapp: customer.whatsapp,
       orderCount: customer._count.orders,
+    })),
+  };
+}
+
+export type CustomerDetail = {
+  id: string;
+  name: string;
+  documentType: CustomerDocumentType;
+  documentNumber: string;
+  whatsapp: string;
+  email: string | null;
+};
+
+export type CustomerDetailResult =
+  | { status: "ok"; customer: CustomerDetail }
+  | { status: "not_found" }
+  | { status: "forbidden" };
+
+/** Datos del cliente (HU-22, criterio 1). Los técnicos no ven la sección. */
+export async function getCustomerDetail(
+  user: SessionUser,
+  id: string,
+): Promise<CustomerDetailResult> {
+  if (!canViewCustomers(user.role)) return { status: "forbidden" };
+  const customer = await customerRepository.findCustomerById(id);
+  if (!customer) return { status: "not_found" };
+  return { status: "ok", customer };
+}
+
+/**
+ * Orden del historial del cliente. Las de otras sucursales van solo en resumen
+ * (número, sucursal, equipo, estado y fecha): sin id ni enlace al detalle.
+ */
+export type CustomerOrderItem = {
+  number: string;
+  branchName: string;
+  equipment: string;
+  status: OrderStatus;
+  receivedAt: Date;
+  /** Enlace al detalle; null si el usuario no puede abrir la orden. */
+  href: string | null;
+};
+
+/**
+ * Una página de las órdenes del cliente en todas las sucursales, de la más
+ * reciente a la más antigua (HU-22, criterios 1 a 3). null si el usuario no
+ * puede ver la sección.
+ */
+export async function listCustomerOrders(
+  user: SessionUser,
+  customerId: string,
+  page: number,
+): Promise<Paginated<CustomerOrderItem> | null> {
+  if (!canViewCustomers(user.role)) return null;
+
+  const pagination = paginate({
+    total: await customerRepository.countCustomerOrders(customerId),
+    page,
+    pageSize: PAGE_SIZE,
+  });
+  const orders = await customerRepository.listCustomerOrders(customerId, {
+    skip: pagination.skip,
+    take: pagination.pageSize,
+  });
+  return {
+    pagination,
+    items: orders.map((order) => ({
+      number: order.number,
+      branchName: order.branch.name,
+      equipment: [order.equipmentType.name, order.brand, order.model]
+        .filter(Boolean)
+        .join(" · "),
+      status: order.status,
+      receivedAt: order.receivedAt,
+      // El ADMIN_SUCURSAL abre solo las de su sucursal; el ADMIN_GENERAL y
+      // DEMO, todas (criterio 3).
+      href: canViewOrder(user, order) ? `/ordenes/${order.id}` : null,
     })),
   };
 }
