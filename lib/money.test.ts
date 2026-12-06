@@ -6,6 +6,7 @@ import {
   formatPEN,
   MAX_DECIMAL_CENTS,
   parseMoneyToCents,
+  sanitizeMoneyInput,
 } from "@/lib/money";
 
 describe("parseMoneyToCents", () => {
@@ -58,5 +59,20 @@ describe("formatPEN", () => {
     // Intl separa "S/" del número con un espacio duro (U+00A0) para que no se partan.
     expect(formatPEN(123450)).toBe("S/ 1,234.50");
     expect(formatPEN(0)).toBe("S/ 0.00");
+  });
+});
+
+describe("sanitizeMoneyInput", () => {
+  it.each([
+    ["120.50", "120.50"],
+    ["abc", ""],
+    ["S/ 12,5x", "12.5"],
+    ["-10", "10"],
+    ["1.2.3", "1.23"],
+    ["35.555", "35.55"],
+    [".5", ".5"],
+    ["1 200", "1200"],
+  ])("%j queda como %j", (value, expected) => {
+    expect(sanitizeMoneyInput(value)).toBe(expected);
   });
 });
