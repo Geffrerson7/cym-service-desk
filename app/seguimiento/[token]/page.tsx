@@ -2,12 +2,14 @@ import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import { type ReactNode, Suspense } from "react";
 
+import { LogoutIcon } from "@/components/icons/user-icons";
 import { PublicStatusBadge } from "@/components/order-status-badge";
 import { Button } from "@/components/ui/button";
 import { TRACKING_ACCESS_COOKIE } from "@/lib/tracking-access";
 import { getTrackingView, type PublicOrder } from "@/services/tracking";
 
 import { leaveTrackingAction } from "./actions";
+import { QuoteResponse } from "./quote-response";
 import { TrackingAccessForm } from "./tracking-access-form";
 
 export const metadata: Metadata = {
@@ -100,6 +102,18 @@ function OrderStatusView({
         </dl>
       </Card>
 
+      {order.quote ? (
+        <QuoteResponse token={token} quote={order.quote} />
+      ) : order.quotePreparing ? (
+        <Card>
+          <h2 className="text-lg font-semibold text-fg">Tu cotización</h2>
+          <p className="text-sm text-fg-muted">
+            Estamos preparando la cotización de tu equipo. Vuelve a abrir este
+            enlace en unas horas o escríbenos por WhatsApp.
+          </p>
+        </Card>
+      ) : null}
+
       <Card>
         <h2 className="text-lg font-semibold text-fg">Dónde está tu equipo</h2>
         <div className="flex flex-col gap-1 text-sm">
@@ -122,6 +136,7 @@ function OrderStatusView({
         className="self-center"
       >
         <Button type="submit" variant="ghost">
+          <LogoutIcon className="size-4" />
           Salir de la consulta
         </Button>
       </form>
