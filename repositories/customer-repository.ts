@@ -55,3 +55,50 @@ export function listCustomers(
     },
   });
 }
+
+/** Datos del cliente para su detalle (HU-22). */
+export function findCustomerById(id: string) {
+  return prisma.customer.findUnique({
+    where: { id },
+    select: {
+      id: true,
+      documentType: true,
+      documentNumber: true,
+      name: true,
+      whatsapp: true,
+      email: true,
+    },
+  });
+}
+
+export function countCustomerOrders(customerId: string) {
+  return prisma.serviceOrder.count({ where: { customerId } });
+}
+
+/**
+ * Una página de las órdenes del cliente en todas las sucursales, de la más
+ * reciente a la más antigua. Orden estable: fecha de ingreso e id.
+ */
+export function listCustomerOrders(
+  customerId: string,
+  page: { skip: number; take: number },
+) {
+  return prisma.serviceOrder.findMany({
+    where: { customerId },
+    orderBy: [{ receivedAt: "desc" }, { id: "desc" }],
+    skip: page.skip,
+    take: page.take,
+    select: {
+      id: true,
+      number: true,
+      status: true,
+      receivedAt: true,
+      branchId: true,
+      technicianId: true,
+      brand: true,
+      model: true,
+      branch: { select: { name: true } },
+      equipmentType: { select: { name: true } },
+    },
+  });
+}
