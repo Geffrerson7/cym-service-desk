@@ -21,6 +21,8 @@ import {
 } from "@/services/customers";
 import { getOrderFormOptions } from "@/services/orders";
 
+import { EditCustomerButton } from "./edit-customer-button";
+
 export const metadata: Metadata = { title: "Detalle del cliente" };
 
 const ORDER_LINK =
@@ -77,24 +79,31 @@ async function Customer({
               {customer.documentType === "RUC" ? "Empresa" : "Persona"}
             </p>
           </div>
-          {/* HU-22, criterio 4: el formulario se abre con los datos del cliente. */}
-          {formOptions ? (
-            <NewOrderButton
-              options={formOptions}
-              customer={{
-                documentType: customer.documentType,
-                documentNumber: customer.documentNumber,
-                name: customer.name,
-                whatsapp: customer.whatsapp,
-                email: customer.email,
-              }}
-              disabled={
-                user.role === "DEMO" ||
-                formOptions.equipmentTypes.length === 0 ||
-                formOptions.branches?.length === 0
-              }
+          <div className="flex flex-wrap gap-2">
+            {/* HU-23: solo WhatsApp y correo; DEMO lo ve deshabilitado. */}
+            <EditCustomerButton
+              customer={customer}
+              disabled={user.role === "DEMO"}
             />
-          ) : null}
+            {/* HU-22, criterio 4: el formulario se abre con los datos del cliente. */}
+            {formOptions ? (
+              <NewOrderButton
+                options={formOptions}
+                customer={{
+                  documentType: customer.documentType,
+                  documentNumber: customer.documentNumber,
+                  name: customer.name,
+                  whatsapp: customer.whatsapp,
+                  email: customer.email,
+                }}
+                disabled={
+                  user.role === "DEMO" ||
+                  formOptions.equipmentTypes.length === 0 ||
+                  formOptions.branches?.length === 0
+                }
+              />
+            ) : null}
+          </div>
         </div>
         <dl className="grid gap-4 sm:grid-cols-3">
           <Field label={documentLabel}>

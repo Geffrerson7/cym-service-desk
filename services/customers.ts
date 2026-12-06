@@ -5,12 +5,22 @@ import type {
   CustomerDocumentType,
   OrderStatus,
 } from "@/generated/prisma/enums";
+import { type ActionResult, fail, ok } from "@/lib/action-result";
 import { parseCustomerSearch } from "@/lib/customer-search";
 import { PAGE_SIZE, type Paginated, paginate } from "@/lib/pagination";
-import type { CustomerFilters } from "@/lib/schemas/customer";
+import type {
+  CustomerContactInput,
+  CustomerFilters,
+} from "@/lib/schemas/customer";
 import * as customerRepository from "@/repositories/customer-repository";
 import type { SessionUser } from "@/services/auth";
-import { canViewCustomers, canViewOrder } from "@/services/authorization";
+import {
+  canViewCustomers,
+  canViewOrder,
+  checkCustomerMutation,
+} from "@/services/authorization";
+
+export const CUSTOMER_NOT_FOUND = "No se encontró el cliente.";
 
 export type CustomerListItem = {
   id: string;
@@ -131,4 +141,22 @@ export async function listCustomerOrders(
       href: canViewOrder(user, order) ? `/ordenes/${order.id}` : null,
     })),
   };
+}
+
+/**
+ * Actualiza el WhatsApp y el correo del cliente (HU-23). Como las órdenes
+ * leen al cliente por su relación, el cambio se ve en todas, de cualquier
+ * sucursal (criterio 3).
+ */
+export async function updateCustomerContact(
+  user: SessionUser,
+  id: string,
+  input: CustomerContactInput,
+): Promise<ActionResult<null>> {
+  const denied = checkCustomerMutation(user.role);
+  if (denied) return fail(denied);
+
+  const updated = await customerRepository.updateCustomerContact(id, input);
+  if (!updated) return fail(CUSTOMER_NOT_FOUND);
+  return ok(null);
 }

@@ -102,3 +102,15 @@ export function listCustomerOrders(
     },
   });
 }
+
+/** Cambia solo el WhatsApp y el correo. false si el cliente no existe. */
+export async function updateCustomerContact(
+  id: string,
+  data: { whatsapp: string; email: string | null },
+): Promise<boolean> {
+  const { count } = await prisma.customer.updateMany({
+    where: { id },
+    data: { whatsapp: data.whatsapp, email: data.email },
+  });
+  return count > 0;
+}
