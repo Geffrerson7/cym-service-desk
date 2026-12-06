@@ -4,9 +4,11 @@ import { fieldErrorsFromZod } from "@/lib/validation";
 import {
   AMOUNT_TOO_HIGH,
   INVALID_AMOUNT,
+  NEGATIVE_AMOUNT,
+} from "@/lib/schemas/common";
+import {
   INVALID_DAYS,
   MIN_WARRANTY_DAYS,
-  NEGATIVE_AMOUNT,
   tariffsSchema,
 } from "@/lib/schemas/settings";
 

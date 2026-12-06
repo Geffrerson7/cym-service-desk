@@ -14,6 +14,19 @@ export function fieldErrorsFromZod(error: z.ZodError): FieldErrors {
 }
 
 /**
+ * Primer mensaje de cada ruta completa ("items.0.options.1.price"), para
+ * formularios con listas en los que cada fila muestra sus propios errores.
+ */
+export function fieldErrorsByPathFromZod(error: z.ZodError): FieldErrors {
+  const errors: FieldErrors = {};
+  for (const issue of error.issues) {
+    const field = issue.path.length > 0 ? issue.path.join(".") : "form";
+    errors[field] ??= issue.message;
+  }
+  return errors;
+}
+
+/**
  * Valida con el mismo esquema que usa el servidor. Sirve en el navegador para
  * habilitar el botón de envío y mostrar errores, sin duplicar reglas.
  */

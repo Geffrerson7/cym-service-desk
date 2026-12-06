@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
-import { validateFields } from "@/lib/validation";
+import { fieldErrorsByPathFromZod, validateFields } from "@/lib/validation";
 
 const schema = z.object({
   name: z.string().min(1, { error: "Ingresa el nombre." }),
@@ -38,6 +38,27 @@ describe("validateFields", () => {
     });
     expect(validateFields(nested, { list: [{ value: "a" }] }).errors).toEqual({
       list: "Corto.",
+    });
+  });
+});
+
+describe("fieldErrorsByPathFromZod", () => {
+  it("usa la ruta completa para los errores dentro de listas", () => {
+    const listSchema = z.object({
+      rows: z
+        .array(z.object({ price: z.string().min(1, { error: "Falta." }) }))
+        .min(1, { error: "Agrega una fila." }),
+    });
+    const filled = listSchema.safeParse({
+      rows: [{ price: "1" }, { price: "" }],
+    });
+    const empty = listSchema.safeParse({ rows: [] });
+    if (filled.success || empty.success) throw new Error("Se esperaba error.");
+    expect(fieldErrorsByPathFromZod(filled.error)).toEqual({
+      "rows.1.price": "Falta.",
+    });
+    expect(fieldErrorsByPathFromZod(empty.error)).toEqual({
+      rows: "Agrega una fila.",
     });
   });
 });
