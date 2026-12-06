@@ -18,6 +18,11 @@ import {
 } from "@/lib/order-labels";
 import { qrSvg } from "@/lib/qr";
 import { appOrigin } from "@/lib/request";
+import {
+  describeEquipmentForMessage,
+  quoteReadyMessage,
+  whatsappUrl,
+} from "@/lib/whatsapp";
 import { formatSchedule } from "@/lib/schedule";
 import { requireUser } from "@/services/auth";
 import { ORDER_NO_ACCESS } from "@/services/authorization";
@@ -216,6 +221,11 @@ async function Detail({
               orderId={order.id}
               orderNumber={order.number}
               data={quote}
+              whatsappHref={
+                quote.showEditor && quote.quote?.response === "PENDING"
+                  ? await quoteWhatsappHref(order)
+                  : null
+              }
             />
           ) : null}
 
@@ -359,6 +369,23 @@ async function Detail({
         </div>
       </div>
     </div>
+  );
+}
+
+/** Aviso de cotización lista por WhatsApp (sin montos ni documento). */
+async function quoteWhatsappHref(order: OrderDetail): Promise<string | null> {
+  if (!order.customer.whatsapp || !order.trackingPath) return null;
+  const trackingUrl = `${appOrigin(await headers())}${order.trackingPath}`;
+  return whatsappUrl(
+    order.customer.whatsapp,
+    quoteReadyMessage({
+      customerName: order.customer.name,
+      documentType: order.customer.documentType,
+      orderNumber: order.number,
+      equipment: describeEquipmentForMessage(order.equipment),
+      branchName: order.branch.name,
+      trackingUrl,
+    }),
   );
 }
 

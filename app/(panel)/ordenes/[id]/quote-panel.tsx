@@ -1,3 +1,5 @@
+import { ChatIcon } from "@/components/icons/action-icons";
+import { Button, buttonClassName } from "@/components/ui/button";
 import { formatLimaDateTime } from "@/lib/dates";
 import { formatPEN } from "@/lib/money";
 import { QUOTE_RESPONSE_LABELS } from "@/lib/order-labels";
@@ -14,10 +16,16 @@ export function QuotePanel({
   orderId,
   orderNumber,
   data,
+  whatsappHref,
 }: {
   orderId: string;
   orderNumber: string;
   data: OrderQuote;
+  /**
+   * Enlace wa.me con el aviso de la cotización pendiente y el enlace de
+   * seguimiento; null si no aplica (sin cotización pendiente o sin permiso).
+   */
+  whatsappHref: string | null;
 }) {
   const { quote } = data;
   // Una cotización ya respondida no se corrige: se registra una nueva.
@@ -44,13 +52,34 @@ export function QuotePanel({
       )}
 
       {data.showEditor ? (
-        <QuoteButton
-          orderId={orderId}
-          orderNumber={orderNumber}
-          current={editingPending ? data.formValues : null}
-          partsOnly={data.partsOnly}
-          disabled={!data.canEdit}
-        />
+        <div className="flex flex-wrap gap-3">
+          <QuoteButton
+            orderId={orderId}
+            orderNumber={orderNumber}
+            current={editingPending ? data.formValues : null}
+            partsOnly={data.partsOnly}
+            disabled={!data.canEdit}
+          />
+          {whatsappHref ? (
+            data.canEdit ? (
+              <a
+                href={whatsappHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={buttonClassName("secondary", "self-start")}
+              >
+                <ChatIcon className="size-4" />
+                Enviar por WhatsApp
+                <span className="sr-only"> (se abre en una pestaña nueva)</span>
+              </a>
+            ) : (
+              <Button variant="secondary" disabled className="self-start">
+                <ChatIcon className="size-4" />
+                Enviar por WhatsApp
+              </Button>
+            )
+          ) : null}
+        </div>
       ) : null}
     </section>
   );
