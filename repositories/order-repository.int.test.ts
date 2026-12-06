@@ -725,6 +725,102 @@ suite("order-repository (Postgres)", async () => {
     ]);
   });
 
+  it("registra un solo reingreso aunque lleguen dos a la vez, vinculado y con prioridad (HU-30)", async () => {
+    const finalStatuses = ["ENTREGADO", "CERRADO_NOTA_CREDITO"] as const;
+    const dni = randomDni();
+    const original = await repo.createServiceOrder(newOrder(dni));
+    await prisma.serviceOrder.update({
+      where: { id: original.id },
+      data: { status: "ENTREGADO", deliveredAt: new Date() },
+    });
+    await prisma.orderEvent.create({
+      data: {
+        orderId: original.id,
+        type: "STATUS_CHANGED",
+        actorId: ids.admin,
+        fromStatus: "EN_REPARACION",
+        toStatus: "LISTO_PARA_ENTREGA",
+        detail: "Trabajo terminado.",
+      },
+    });
+
+    const [candidate] = await repo.findReentryCandidates(
+      { documentNumber: dni },
+      finalStatuses,
+      10,
+    );
+    expect(candidate).toMatchObject({
+      id: original.id,
+      events: [{ fromStatus: "EN_REPARACION" }],
+      reentries: [],
+    });
+
+    const reentry = {
+      ...newOrder(dni),
+      status: "REINGRESO_GARANTIA_SERV" as const,
+    };
+    const link = {
+      originalOrderId: original.id,
+      note: `Reingreso por garantía de servicio de ${original.number}.`,
+    };
+    const outcomes = await Promise.all([
+      repo.createReentryOrder(reentry, link, finalStatuses),
+      repo.createReentryOrder(
+        { ...reentry, trackingToken: randomUUID() },
+        link,
+        finalStatuses,
+      ),
+    ]);
+    const created = outcomes.find((outcome) => outcome.ok);
+    const blocked = outcomes.find((outcome) => !outcome.ok);
+    if (!created?.ok) throw new Error("se esperaba un reingreso registrado");
+    expect(blocked).toEqual({
+      ok: false,
+      reason: "in_progress",
+      number: created.number,
+    });
+
+    const saved = await prisma.serviceOrder.findUniqueOrThrow({
+      where: { id: created.id },
+      select: {
+        status: true,
+        originalOrderId: true,
+        isPriority: true,
+        events: { select: { type: true, detail: true } },
+      },
+    });
+    expect(saved).toEqual({
+      status: "REINGRESO_GARANTIA_SERV",
+      originalOrderId: original.id,
+      isPriority: true,
+      events: [
+        {
+          type: "CREATED",
+          detail: `Orden ${created.number} registrada. ${link.note}`,
+        },
+      ],
+    });
+    const [withReentry] = await repo.findReentryCandidates(
+      { number: original.number },
+      finalStatuses,
+      10,
+    );
+    expect(withReentry.reentries).toEqual([{ number: created.number }]);
+
+    // Si la original ya no está entregada, no se registra.
+    await prisma.serviceOrder.update({
+      where: { id: original.id },
+      data: { status: "LISTO_PARA_ENTREGA" },
+    });
+    await expect(
+      repo.createReentryOrder(
+        { ...reentry, trackingToken: randomUUID() },
+        link,
+        finalStatuses,
+      ),
+    ).resolves.toEqual({ ok: false, reason: "changed" });
+  });
+
   it("registra la nota de crédito y cierra la orden una sola vez (HU-29)", async () => {
     const order = await repo.createServiceOrder({
       ...newOrder(randomDni()),

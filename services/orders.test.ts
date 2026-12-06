@@ -28,6 +28,9 @@ const orderRepo = vi.hoisted(() => ({
   registerStaReturn: vi.fn(),
   registerStaExternalQuote: vi.fn(),
   registerStaCreditNote: vi.fn(),
+  findReentryCandidates: vi.fn(),
+  findReentrySource: vi.fn(),
+  createReentryOrder: vi.fn(),
   listStatusEvents: vi.fn(),
   revertOrderStatus: vi.fn(),
   transferOrder: vi.fn(),
@@ -105,6 +108,11 @@ const {
   registerStaReturn,
   registerStaExternalQuote,
   registerStaCreditNote,
+  searchReentryCandidates,
+  createReentryOrder,
+  REENTRY_NOT_DELIVERED,
+  REENTRY_NOT_FOUND,
+  REENTRY_NOT_REPAIRED,
   RETURN_BEFORE_SHIPMENT,
   RETURN_NOT_AT_STA,
   transferOrder,
@@ -526,6 +534,9 @@ const storedOrder = {
   creditNoteType: null,
   creditNoteProduct: null,
   creditNoteAmount: null,
+  isPriority: false,
+  originalOrder: null,
+  reentries: [],
   brand: null,
   model: null,
   serialNumber: null,
@@ -2848,5 +2859,346 @@ describe("listTransferDestinations (HU-24, criterio 1)", () => {
     await expect(
       listTransferDestinations({ ...branchAdmin, branchId: "b9" }, "b1"),
     ).resolves.toBeNull();
+  });
+});
+
+describe("reingreso por garantía de servicio (HU-30)", () => {
+  // Entregada el 06/10/2026 a las 23:30 en Lima (ya 07/10 en UTC).
+  const deliveredAt = new Date("2026-10-07T04:30:00Z");
+  const original = {
+    id: "orig",
+    number: "CHI-000045",
+    status: "ENTREGADO",
+    deliveredAt,
+    branch: { name: "Chimbote" },
+    equipmentTypeId: "laptop",
+    equipmentType: { name: "Laptop" },
+    brand: "HP",
+    model: "Pavilion 15",
+    serialNumber: "5CD3141XYZ",
+    reportedFault: "No carga la batería.",
+    customer: {
+      documentType: "DNI",
+      documentNumber: "70451238",
+      name: "Carla Mendoza Ríos",
+      whatsapp: "987654321",
+      email: null,
+    },
+    // El último paso a "Listo para entrega" fue "Trabajo terminado".
+    events: [{ fromStatus: "EN_REPARACION" }],
+    reentries: [],
+  };
+  const reentryInput = {
+    branchId: "b2",
+    reportedFault: "Volvió a no cargar la batería.",
+    accessories: ["CHARGER" as const],
+    accessoriesOther: null,
+    physicalConditions: [],
+    physicalNotes: null,
+  };
+  // 60 días después de la entrega (05/12 en Lima): todavía cubierto.
+  const lastCoveredDay = new Date("2026-12-05T15:00:00Z");
+  // 00:00 del 06/12 en Lima (05:00 UTC): día 61, ya vencido.
+  const firstExpiredDay = new Date("2026-12-06T05:00:00Z");
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(lastCoveredDay);
+    orderRepo.findReentryCandidates.mockResolvedValue([original]);
+    orderRepo.findReentrySource.mockResolvedValue(original);
+    orderRepo.createReentryOrder.mockResolvedValue({
+      ok: true,
+      id: "o9",
+      number: "TRU-000009",
+    });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  describe("searchReentryCandidates", () => {
+    it("busca entregadas de cualquier sucursal por número y muestra si está en plazo", async () => {
+      const result = await searchReentryCandidates(branchAdmin, {
+        kind: "number",
+        number: "CHI-000045",
+      });
+      expect(orderRepo.findReentryCandidates).toHaveBeenCalledWith(
+        { number: "CHI-000045" },
+        ["ENTREGADO", "CERRADO_NOTA_CREDITO"],
+        10,
+      );
+      expect(result).toEqual({
+        ok: true,
+        data: [
+          {
+            id: "orig",
+            number: "CHI-000045",
+            branchName: "Chimbote",
+            equipment: "Laptop HP Pavilion 15",
+            customerName: "Carla Mendoza Ríos",
+            deliveredOn: "06/10/2026",
+            eligibility: {
+              kind: "WITHIN",
+              expiresOn: "05/12/2026",
+              daysSinceDelivery: 60,
+            },
+            source: {
+              customer: {
+                documentType: "DNI",
+                documentNumber: "70451238",
+                name: "Carla Mendoza Ríos",
+                whatsapp: "987654321",
+              },
+              serialNumber: "5CD3141XYZ",
+              reportedFault: "No carga la batería.",
+            },
+          },
+        ],
+      });
+    });
+
+    it("al día 61 en Lima ya está fuera del plazo, pero se puede registrar como orden normal (criterio 3)", async () => {
+      vi.setSystemTime(firstExpiredDay);
+      const result = await searchReentryCandidates(branchAdmin, {
+        kind: "document",
+        documentNumber: "70451238",
+      });
+      expect(orderRepo.findReentryCandidates).toHaveBeenCalledWith(
+        { documentNumber: "70451238" },
+        expect.any(Array),
+        10,
+      );
+      if (!result.ok) throw new Error("se esperaba ok");
+      expect(result.data[0].eligibility).toEqual({
+        kind: "EXPIRED",
+        expiredOn: "05/12/2026",
+      });
+      expect(result.data[0].source).not.toBeNull();
+    });
+
+    it.each([
+      ["sin solución", "EN_DIAGNOSTICO"],
+      ["cotización rechazada", "ESPERANDO_APROBACION"],
+    ])(
+      "una orden entregada %s no tiene garantía de servicio",
+      async (_case, fromStatus) => {
+        orderRepo.findReentryCandidates.mockResolvedValue([
+          { ...original, events: [{ fromStatus }] },
+        ]);
+        const result = await searchReentryCandidates(general, {
+          kind: "number",
+          number: "CHI-000045",
+        });
+        if (!result.ok) throw new Error("se esperaba ok");
+        expect(result.data[0]).toMatchObject({
+          eligibility: { kind: "NOT_REPAIRED" },
+          source: null,
+        });
+      },
+    );
+
+    it("una garantía reparada por la marca (sin paso a Listo para entrega) no califica", async () => {
+      orderRepo.findReentryCandidates.mockResolvedValue([
+        { ...original, events: [] },
+      ]);
+      const result = await searchReentryCandidates(general, {
+        kind: "number",
+        number: "CHI-000045",
+      });
+      if (!result.ok) throw new Error("se esperaba ok");
+      expect(result.data[0].eligibility).toEqual({ kind: "NOT_REPAIRED" });
+    });
+
+    it("un reingreso que se solucionó también da garantía de servicio", async () => {
+      orderRepo.findReentryCandidates.mockResolvedValue([
+        { ...original, events: [{ fromStatus: "REINGRESO_GARANTIA_SERV" }] },
+      ]);
+      const result = await searchReentryCandidates(general, {
+        kind: "number",
+        number: "CHI-000045",
+      });
+      if (!result.ok) throw new Error("se esperaba ok");
+      expect(result.data[0].eligibility.kind).toBe("WITHIN");
+    });
+
+    it("con un reingreso en curso no se puede elegir", async () => {
+      orderRepo.findReentryCandidates.mockResolvedValue([
+        { ...original, reentries: [{ number: "TRU-000008" }] },
+      ]);
+      const result = await searchReentryCandidates(general, {
+        kind: "number",
+        number: "CHI-000045",
+      });
+      if (!result.ok) throw new Error("se esperaba ok");
+      expect(result.data[0]).toMatchObject({
+        eligibility: { kind: "IN_PROGRESS", reentryNumber: "TRU-000008" },
+        source: null,
+      });
+    });
+
+    it("sin resultados avisa; demo y técnico no buscan", async () => {
+      orderRepo.findReentryCandidates.mockResolvedValue([]);
+      const search = { kind: "number", number: "CHI-000099" } as const;
+      await expect(searchReentryCandidates(general, search)).resolves.toEqual({
+        ok: false,
+        error: REENTRY_NOT_FOUND,
+      });
+      await expect(searchReentryCandidates(demo, search)).resolves.toEqual({
+        ok: false,
+        error: DEMO_READ_ONLY,
+      });
+      await expect(
+        searchReentryCandidates(technician, search),
+      ).resolves.toEqual({ ok: false, error: FORBIDDEN });
+    });
+  });
+
+  describe("createReentryOrder", () => {
+    it("dentro del plazo: REINGRESO_GARANTIA_SERV vinculado, en la sucursal de quien registra, con cliente y equipo de la original (criterios 1 y 2)", async () => {
+      await expect(
+        createReentryOrder(branchAdmin, "orig", reentryInput, []),
+      ).resolves.toEqual({
+        ok: true,
+        data: { id: "o9", number: "TRU-000009", withinWarranty: true },
+      });
+      expect(orderRepo.createReentryOrder).toHaveBeenCalledWith(
+        expect.objectContaining({
+          // El ADMIN_SUCURSAL registra en la suya, aunque el navegador envíe otra.
+          branchId: "b1",
+          createdById: "recepcion",
+          type: "SERVICE",
+          status: "REINGRESO_GARANTIA_SERV",
+          customer: original.customer,
+          equipmentTypeId: "laptop",
+          brand: "HP",
+          model: "Pavilion 15",
+          serialNumber: "5CD3141XYZ",
+          reportedFault: "Volvió a no cargar la batería.",
+          accessories: ["CHARGER"],
+          warranty: null,
+          statusChange: null,
+        }),
+        {
+          originalOrderId: "orig",
+          note: "Reingreso por garantía de servicio de CHI-000045 (entregada el 06/10/2026, hace 60 días).",
+        },
+        ["ENTREGADO", "CERRADO_NOTA_CREDITO"],
+      );
+    });
+
+    it("fuera del plazo: orden normal en INGRESADO, sin vínculo (criterio 3)", async () => {
+      vi.setSystemTime(firstExpiredDay);
+      await expect(
+        createReentryOrder(general, "orig", reentryInput, []),
+      ).resolves.toEqual({
+        ok: true,
+        data: { id: "o9", number: "TRU-000009", withinWarranty: false },
+      });
+      expect(orderRepo.createReentryOrder).toHaveBeenCalledWith(
+        expect.objectContaining({ branchId: "b2", status: "INGRESADO" }),
+        {
+          originalOrderId: null,
+          note: "Fuera del plazo de garantía de servicio de CHI-000045 (entregada el 06/10/2026; venció el 05/12/2026): se registra como orden normal.",
+        },
+        expect.any(Array),
+      );
+    });
+
+    it("rechaza originales no entregadas, sin reparación o con reingreso en curso", async () => {
+      orderRepo.findReentrySource.mockResolvedValue({
+        ...original,
+        status: "LISTO_PARA_ENTREGA",
+      });
+      await expect(
+        createReentryOrder(general, "orig", reentryInput, []),
+      ).resolves.toEqual({ ok: false, error: REENTRY_NOT_DELIVERED });
+
+      orderRepo.findReentrySource.mockResolvedValue({
+        ...original,
+        events: [{ fromStatus: "EN_DIAGNOSTICO" }],
+      });
+      await expect(
+        createReentryOrder(general, "orig", reentryInput, []),
+      ).resolves.toEqual({ ok: false, error: REENTRY_NOT_REPAIRED });
+
+      orderRepo.findReentrySource.mockResolvedValue({
+        ...original,
+        reentries: [{ number: "TRU-000008" }],
+      });
+      await expect(
+        createReentryOrder(general, "orig", reentryInput, []),
+      ).resolves.toEqual({
+        ok: false,
+        error: "Esta orden ya tiene un reingreso en curso: TRU-000008.",
+      });
+      expect(orderRepo.createReentryOrder).not.toHaveBeenCalled();
+    });
+
+    it("si otro reingreso se registró a la vez, borra las fotos subidas y avisa", async () => {
+      orderRepo.createReentryOrder.mockResolvedValue({
+        ok: false,
+        reason: "in_progress",
+        number: "TRU-000010",
+      });
+      await expect(
+        createReentryOrder(general, "orig", reentryInput, [JPEG]),
+      ).resolves.toEqual({
+        ok: false,
+        error: "Esta orden ya tiene un reingreso en curso: TRU-000010.",
+      });
+      expect(media.deleteImage).toHaveBeenCalledWith("cym/evidence/1");
+    });
+
+    it("demo y técnico no pueden; la original debe existir", async () => {
+      await expect(
+        createReentryOrder(demo, "orig", reentryInput, []),
+      ).resolves.toEqual({ ok: false, error: DEMO_READ_ONLY });
+      await expect(
+        createReentryOrder(technician, "orig", reentryInput, []),
+      ).resolves.toEqual({ ok: false, error: FORBIDDEN });
+      orderRepo.findReentrySource.mockResolvedValue(null);
+      await expect(
+        createReentryOrder(general, "x", reentryInput, []),
+      ).resolves.toMatchObject({ ok: false });
+      expect(orderRepo.createReentryOrder).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("getOrderDetail con reingresos", () => {
+    it("el reingreso muestra la original y la prioridad; un ADMIN_SUCURSAL no abre la de otra sucursal", async () => {
+      orderRepo.findOrderDetail.mockResolvedValue({
+        ...storedOrder,
+        status: "REINGRESO_GARANTIA_SERV",
+        isPriority: true,
+        originalOrder: { id: "orig", number: "CHI-000045", branchId: "b2" },
+      });
+      const branchView = await getOrderDetail(branchAdmin, "o1");
+      if (branchView.status !== "ok") throw new Error("se esperaba ok");
+      expect(branchView.order.isPriority).toBe(true);
+      expect(branchView.order.reentryOf).toEqual({
+        id: "orig",
+        number: "CHI-000045",
+        canOpen: false,
+      });
+
+      const generalView = await getOrderDetail(general, "o1");
+      if (generalView.status !== "ok") throw new Error("se esperaba ok");
+      expect(generalView.order.reentryOf?.canOpen).toBe(true);
+    });
+
+    it("la original lista sus reingresos; entregado ya no es prioridad", async () => {
+      orderRepo.findOrderDetail.mockResolvedValue({
+        ...storedOrder,
+        status: "ENTREGADO",
+        isPriority: true,
+        reentries: [{ id: "o9", number: "TRU-000009", branchId: "b1" }],
+      });
+      const result = await getOrderDetail(branchAdmin, "o1");
+      if (result.status !== "ok") throw new Error("se esperaba ok");
+      expect(result.order.isPriority).toBe(false);
+      expect(result.order.reentries).toEqual([
+        { id: "o9", number: "TRU-000009", canOpen: true },
+      ]);
+    });
   });
 });

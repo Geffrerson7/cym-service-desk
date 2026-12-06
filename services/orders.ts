@@ -28,15 +28,19 @@ import { type DaySchedule, parseStoredSchedule } from "@/lib/schedule";
 import {
   dbDateToPlainDate,
   formatPlainDate,
+  type PlainDate,
   plainDateToDbDate,
+  todayInLima,
   toLimaPlainDate,
 } from "@/lib/dates";
 import type {
   OrderCreateInput,
   OrderEditInput,
   OrderFilters,
+  OrderReentryInput,
   OrderStatusChangeInput,
   OrderTransferInput,
+  ReentrySearch,
   StaCreditNoteInput,
   StaExternalQuoteInput,
   StaReturnInput,
@@ -82,6 +86,7 @@ import { previousStatus, revertCleanup } from "@/services/status-revert";
 import {
   decideWarrantyIntake,
   evaluateProductWarranty,
+  evaluateServiceWarranty,
 } from "@/services/warranty";
 
 export const MEDIA_UNAVAILABLE =
@@ -189,16 +194,9 @@ export async function createOrder(
   const denied = checkCreateOrder(user);
   if (denied) return fail(denied);
 
-  // El ADMIN_SUCURSAL registra en su sucursal; nunca se confía en la del navegador.
-  const branchId =
-    user.role === "ADMIN_SUCURSAL" ? user.branchId : input.branchId;
-  if (!branchId) {
-    return fail(BRANCH_REQUIRED, { branchId: BRANCH_REQUIRED });
-  }
-  const branch = await branchRepository.findBranchById(branchId);
-  if (!branch?.isActive) {
-    return fail(BRANCH_NOT_ACTIVE, { branchId: BRANCH_NOT_ACTIVE });
-  }
+  const intake = await checkIntakeBranch(user, input.branchId);
+  if (!intake.ok) return intake;
+  const branchId = intake.data;
 
   const equipmentType = await equipmentTypeRepository.findEquipmentType(
     input.equipmentTypeId,
@@ -222,12 +220,8 @@ export async function createOrder(
     return fail(INVALID_WARRANTY_DATA);
   }
 
-  const photoCheck = validateEvidencePhotos(photos);
-  if (!photoCheck.ok)
-    return fail(photoCheck.error, { photos: photoCheck.error });
-  if (photos.length > 0 && !isMediaConfigured()) {
-    return fail(MEDIA_UNAVAILABLE, { photos: MEDIA_UNAVAILABLE });
-  }
+  const photoError = checkIntakePhotos(photos);
+  if (photoError) return photoError;
 
   // Las fotos se suben antes de la transacción; si la orden no se guarda, se borran.
   const photoPublicIds: string[] = [];
@@ -269,6 +263,300 @@ export async function createOrder(
     await deleteUploaded(photoPublicIds, user.id);
     throw error;
   }
+}
+
+/**
+ * Sucursal donde se registra el ingreso: el ADMIN_SUCURSAL, siempre en la
+ * suya (nunca se confía en la del navegador); el ADMIN_GENERAL elige una
+ * sucursal activa.
+ */
+async function checkIntakeBranch(
+  user: SessionUser,
+  inputBranchId: string | undefined,
+): Promise<ActionResult<string>> {
+  const branchId =
+    user.role === "ADMIN_SUCURSAL" ? user.branchId : inputBranchId;
+  if (!branchId) {
+    return fail(BRANCH_REQUIRED, { branchId: BRANCH_REQUIRED });
+  }
+  const branch = await branchRepository.findBranchById(branchId);
+  if (!branch?.isActive) {
+    return fail(BRANCH_NOT_ACTIVE, { branchId: BRANCH_NOT_ACTIVE });
+  }
+  return ok(branchId);
+}
+
+/** Fotos del ingreso: tipo, tamaño y cantidad, y Cloudinary configurado. */
+function checkIntakePhotos(
+  photos: readonly Uint8Array[],
+): ActionResult<never> | null {
+  const photoCheck = validateEvidencePhotos(photos);
+  if (!photoCheck.ok) {
+    return fail(photoCheck.error, { photos: photoCheck.error });
+  }
+  if (photos.length > 0 && !isMediaConfigured()) {
+    return fail(MEDIA_UNAVAILABLE, { photos: MEDIA_UNAVAILABLE });
+  }
+  return null;
+}
+
+// ── Reingreso por garantía de servicio (HU-30) ─────────────────
+
+export const REENTRY_NOT_FOUND =
+  "No hay órdenes entregadas con ese número o documento.";
+export const REENTRY_NOT_DELIVERED =
+  "Solo se registra el reingreso de una orden entregada.";
+export const REENTRY_NOT_REPAIRED =
+  "Esta orden no tuvo una reparación en tienda: no tiene garantía de servicio.";
+export const REENTRY_OUT_OF_WARRANTY =
+  "Fuera del plazo de garantía de servicio";
+
+/** Resultados como máximo de una búsqueda por documento. */
+const REENTRY_SEARCH_LIMIT = 10;
+
+/**
+ * Pasos que cuentan como reparación en tienda: "Trabajo terminado" desde
+ * EN_REPARACION o "Solucionado" desde un reingreso. "Sin solución", la
+ * cotización rechazada y la garantía de la marca no dan garantía de servicio.
+ */
+const REPAIRED_FROM: ReadonlySet<OrderStatus> = new Set([
+  "EN_REPARACION",
+  "REINGRESO_GARANTIA_SERV",
+]);
+
+export type ReentryEligibility =
+  /** Dentro del plazo: REINGRESO_GARANTIA_SERV, con prioridad (criterio 2). */
+  | { kind: "WITHIN"; expiresOn: string; daysSinceDelivery: number }
+  /** Pasado el plazo: orden normal en INGRESADO (criterio 3). */
+  | { kind: "EXPIRED"; expiredOn: string }
+  | { kind: "NOT_REPAIRED" }
+  /** Ya tiene un reingreso que todavía no se entrega. */
+  | { kind: "IN_PROGRESS"; reentryNumber: string };
+
+export type ReentryCandidate = {
+  id: string;
+  number: string;
+  branchName: string;
+  equipment: string;
+  customerName: string;
+  deliveredOn: string;
+  eligibility: ReentryEligibility;
+  /** Datos con los que se abre el formulario; null si no se puede elegir. */
+  source: {
+    customer: {
+      documentType: CustomerDocumentType;
+      documentNumber: string;
+      name: string;
+      whatsapp: string;
+    };
+    serialNumber: string | null;
+    reportedFault: string;
+  } | null;
+};
+
+type ReentrySource = NonNullable<
+  Awaited<ReturnType<typeof orderRepository.findReentrySource>>
+>;
+
+function describeEquipment(order: {
+  equipmentType: { name: string };
+  brand: string | null;
+  model: string | null;
+}): string {
+  return [order.equipmentType.name, order.brand, order.model]
+    .filter(Boolean)
+    .join(" ");
+}
+
+function reentryEligibility(
+  order: ReentrySource,
+  warrantyDays: number,
+  reentryOn: PlainDate,
+): ReentryEligibility {
+  const active = order.reentries[0];
+  if (active) return { kind: "IN_PROGRESS", reentryNumber: active.number };
+  const lastReady = order.events[0];
+  if (!lastReady?.fromStatus || !REPAIRED_FROM.has(lastReady.fromStatus)) {
+    return { kind: "NOT_REPAIRED" };
+  }
+  const deliveredOn = toLimaPlainDate(order.deliveredAt ?? new Date());
+  const warranty = evaluateServiceWarranty({
+    deliveredOn,
+    reentryOn,
+    warrantyDays,
+  });
+  return warranty.isWithin
+    ? {
+        kind: "WITHIN",
+        expiresOn: formatPlainDate(warranty.expiresOn),
+        daysSinceDelivery: warranty.daysSinceDelivery,
+      }
+    : { kind: "EXPIRED", expiredOn: formatPlainDate(warranty.expiresOn) };
+}
+
+/**
+ * Busca la orden original de un reingreso (HU-30, criterio 1): órdenes
+ * ENTREGADO de cualquier sucursal, por número o por DNI o RUC del cliente.
+ * De otras sucursales solo se muestra el resumen (número, sucursal, equipo y
+ * fecha) y lo necesario para registrar el reingreso. Solo administradores.
+ */
+export async function searchReentryCandidates(
+  user: SessionUser,
+  search: ReentrySearch,
+): Promise<ActionResult<ReentryCandidate[]>> {
+  const denied = checkCreateOrder(user);
+  if (denied) return fail(denied);
+
+  const [orders, tariffs] = await Promise.all([
+    orderRepository.findReentryCandidates(
+      search.kind === "number"
+        ? { number: search.number }
+        : { documentNumber: search.documentNumber },
+      FINAL_STATUS_LIST,
+      REENTRY_SEARCH_LIMIT,
+    ),
+    getGlobalTariffs(),
+  ]);
+  if (orders.length === 0) return fail(REENTRY_NOT_FOUND);
+
+  const today = todayInLima();
+  return ok(
+    orders.map((order) => {
+      const eligibility = reentryEligibility(
+        order,
+        tariffs.serviceWarrantyDays,
+        today,
+      );
+      const selectable =
+        eligibility.kind === "WITHIN" || eligibility.kind === "EXPIRED";
+      return {
+        id: order.id,
+        number: order.number,
+        branchName: order.branch.name,
+        equipment: describeEquipment(order),
+        customerName: order.customer.name,
+        deliveredOn: formatPlainDate(
+          toLimaPlainDate(order.deliveredAt ?? new Date()),
+        ),
+        eligibility,
+        source: selectable
+          ? {
+              customer: {
+                documentType: order.customer.documentType,
+                documentNumber: order.customer.documentNumber,
+                name: order.customer.name,
+                whatsapp: order.customer.whatsapp,
+              },
+              serialNumber: order.serialNumber,
+              reportedFault: order.reportedFault,
+            }
+          : null,
+      };
+    }),
+  );
+}
+
+/**
+ * Registra el reingreso de una orden entregada (HU-30). El cliente y el
+ * equipo se copian de la original en el servidor; el administrador registra
+ * la falla, los accesorios, el estado físico y las fotos. Dentro del plazo de
+ * garantía de servicio queda en REINGRESO_GARANTIA_SERV, con prioridad y
+ * vinculada a la original (criterio 2); pasado el plazo, es una orden de
+ * servicio normal en INGRESADO, sin vínculo (criterio 3). La nueva orden queda
+ * en la sucursal de quien la registra, aunque la original sea de otra.
+ */
+export async function createReentryOrder(
+  user: SessionUser,
+  originalOrderId: string,
+  input: OrderReentryInput,
+  photos: readonly Uint8Array[],
+): Promise<
+  ActionResult<{ id: string; number: string; withinWarranty: boolean }>
+> {
+  const denied = checkCreateOrder(user);
+  if (denied) return fail(denied);
+
+  const original = await orderRepository.findReentrySource(
+    originalOrderId,
+    FINAL_STATUS_LIST,
+  );
+  if (!original) return fail(ORDER_NOT_FOUND);
+  if (original.status !== "ENTREGADO") return fail(REENTRY_NOT_DELIVERED);
+
+  const intake = await checkIntakeBranch(user, input.branchId);
+  if (!intake.ok) return intake;
+
+  const photoError = checkIntakePhotos(photos);
+  if (photoError) return photoError;
+
+  const receivedAt = new Date();
+  const tariffs = await getGlobalTariffs();
+  const eligibility = reentryEligibility(
+    original,
+    tariffs.serviceWarrantyDays,
+    toLimaPlainDate(receivedAt),
+  );
+  if (eligibility.kind === "NOT_REPAIRED") return fail(REENTRY_NOT_REPAIRED);
+  if (eligibility.kind === "IN_PROGRESS") {
+    return fail(reentryInProgress(eligibility.reentryNumber));
+  }
+  const within = eligibility.kind === "WITHIN";
+  const deliveredOn = formatPlainDate(
+    toLimaPlainDate(original.deliveredAt ?? receivedAt),
+  );
+
+  const photoPublicIds: string[] = [];
+  try {
+    for (const bytes of photos) {
+      photoPublicIds.push(await uploadImage(bytes, EVIDENCE_FOLDER));
+    }
+    const result = await orderRepository.createReentryOrder(
+      {
+        branchId: intake.data,
+        createdById: user.id,
+        type: "SERVICE",
+        status: within ? "REINGRESO_GARANTIA_SERV" : "INGRESADO",
+        trackingToken: generateTrackingToken(),
+        customer: original.customer,
+        equipmentTypeId: original.equipmentTypeId,
+        brand: original.brand,
+        model: original.model,
+        serialNumber: original.serialNumber,
+        reportedFault: input.reportedFault,
+        accessories: input.accessories,
+        accessoriesOther: input.accessoriesOther,
+        physicalConditions: input.physicalConditions,
+        physicalNotes: input.physicalNotes,
+        photoPublicIds,
+        receivedAt,
+        warranty: null,
+        statusChange: null,
+      },
+      {
+        originalOrderId: within ? original.id : null,
+        note: within
+          ? `Reingreso por garantía de servicio de ${original.number} (entregada el ${deliveredOn}, hace ${eligibility.daysSinceDelivery} días).`
+          : `${REENTRY_OUT_OF_WARRANTY} de ${original.number} (entregada el ${deliveredOn}; venció el ${eligibility.expiredOn}): se registra como orden normal.`,
+      },
+      FINAL_STATUS_LIST,
+    );
+    if (!result.ok) {
+      await deleteUploaded(photoPublicIds, user.id);
+      return fail(
+        result.reason === "in_progress"
+          ? reentryInProgress(result.number)
+          : REENTRY_NOT_DELIVERED,
+      );
+    }
+    return ok({ id: result.id, number: result.number, withinWarranty: within });
+  } catch (error) {
+    await deleteUploaded(photoPublicIds, user.id);
+    throw error;
+  }
+}
+
+function reentryInProgress(number: string): string {
+  return `Esta orden ya tiene un reingreso en curso: ${number}.`;
 }
 
 async function deleteUploaded(publicIds: string[], userId: string) {
@@ -441,6 +729,15 @@ export type OrderDetail = {
   } | null;
   /** Causa de la falla que clasificó el técnico (HU-17); null si no hay. */
   warrantyCause: { label: string; reason: string | null } | null;
+  /** Reingreso por garantía de servicio aún activo (HU-30, criterio 2). */
+  isPriority: boolean;
+  /**
+   * Orden original de este reingreso (HU-30). `canOpen`: el usuario puede ver
+   * su detalle (un ADMIN_SUCURSAL solo ve el número si es de otra sucursal).
+   */
+  reentryOf: LinkedOrder | null;
+  /** Reingresos registrados desde esta orden. */
+  reentries: LinkedOrder[];
   /**
    * Opciones para clasificar la causa desde el detalle (HU-17): solo el
    * técnico asignado y en EVALUACION_GARANTIA. Vacío si no puede.
@@ -496,6 +793,8 @@ export type OrderDetail = {
     canTransfer: boolean;
   };
 };
+
+export type LinkedOrder = { id: string; number: string; canOpen: boolean };
 
 export type OrderDetailResult =
   | { status: "ok"; order: OrderDetail }
@@ -613,6 +912,11 @@ export async function getOrderDetail(
                 : null,
             }
           : null,
+      isPriority: order.isPriority && activeOrder,
+      reentryOf: order.originalOrder
+        ? linkedOrder(user, order.originalOrder)
+        : null,
+      reentries: order.reentries.map((reentry) => linkedOrder(user, reentry)),
       warrantyCause: order.warrantyCause
         ? {
             label: WARRANTY_CAUSE_LABELS[order.warrantyCause],
@@ -675,6 +979,18 @@ export async function getOrderDetail(
       },
     },
   };
+}
+
+/** Otra orden enlazada desde el detalle, con permiso para abrirla o no. */
+function linkedOrder(
+  user: SessionUser,
+  order: { id: string; number: string; branchId: string },
+): LinkedOrder {
+  const canOpen =
+    user.role === "ADMIN_GENERAL" ||
+    user.role === "DEMO" ||
+    (user.role === "ADMIN_SUCURSAL" && user.branchId === order.branchId);
+  return { id: order.id, number: order.number, canOpen };
 }
 
 // ── Asignación de técnico (HU-10) ──────────────────────────────

@@ -64,79 +64,220 @@ export type WarrantyPurchaseData = {
  *    a EVALUACION_GARANTIA o EN_DIAGNOSTICO (HU-16) en el historial.
  */
 export function createServiceOrder(data: NewServiceOrder) {
+  return prisma.$transaction((tx) => insertServiceOrder(tx, data));
+}
+
+type Tx = Prisma.TransactionClient;
+
+/** Pasos 1 a 3 de `createServiceOrder`, dentro de la transacción recibida. */
+async function insertServiceOrder(
+  tx: Tx,
+  data: NewServiceOrder,
+  reentry?: {
+    /** Orden original; null si el reingreso no queda vinculado. */
+    originalOrderId: string | null;
+    /** Se agrega al detalle del registro en el historial. */
+    note: string;
+  },
+) {
+  const branch = await tx.branch.update({
+    where: { id: data.branchId },
+    data: { orderCounter: { increment: 1 } },
+    select: { prefix: true, orderCounter: true },
+  });
+  const number = formatOrderNumber(branch.prefix, branch.orderCounter);
+
+  const customer = await tx.customer.upsert({
+    where: {
+      documentType_documentNumber: {
+        documentType: data.customer.documentType,
+        documentNumber: data.customer.documentNumber,
+      },
+    },
+    create: data.customer,
+    update: {
+      whatsapp: data.customer.whatsapp,
+      email: data.customer.email,
+    },
+    select: { id: true },
+  });
+
+  return tx.serviceOrder.create({
+    data: {
+      number,
+      trackingToken: data.trackingToken,
+      type: data.type,
+      status: data.statusChange?.toStatus ?? data.status,
+      receivedAt: data.receivedAt,
+      ...(data.warranty ?? {}),
+      branchId: data.branchId,
+      customerId: customer.id,
+      createdById: data.createdById,
+      equipmentTypeId: data.equipmentTypeId,
+      brand: data.brand,
+      model: data.model,
+      serialNumber: data.serialNumber,
+      reportedFault: data.reportedFault,
+      accessories: data.accessories,
+      accessoriesOther: data.accessoriesOther,
+      physicalConditions: data.physicalConditions,
+      physicalNotes: data.physicalNotes,
+      ...(reentry?.originalOrderId
+        ? { originalOrderId: reentry.originalOrderId, isPriority: true }
+        : {}),
+      photos: {
+        create: data.photoPublicIds.map((publicId) => ({ publicId })),
+      },
+      events: {
+        create: [
+          {
+            type: "CREATED",
+            actorId: data.createdById,
+            toStatus: data.status,
+            detail: reentry
+              ? `Orden ${number} registrada. ${reentry.note}`
+              : `Orden ${number} registrada.`,
+            createdAt: data.receivedAt,
+          },
+          // Un milisegundo después, para que el historial quede en orden.
+          ...(data.statusChange
+            ? [
+                {
+                  type: "STATUS_CHANGED" as const,
+                  actorId: data.createdById,
+                  fromStatus: data.status,
+                  toStatus: data.statusChange.toStatus,
+                  detail: data.statusChange.detail,
+                  createdAt: new Date(data.receivedAt.getTime() + 1),
+                },
+              ]
+            : []),
+        ],
+      },
+    },
+    select: { id: true, number: true },
+  });
+}
+
+// ── Reingreso por garantía de servicio (HU-30) ──────────────────
+
+/** Lo que se necesita de una orden entregada para registrar su reingreso. */
+const reentrySourceSelect = {
+  id: true,
+  number: true,
+  status: true,
+  deliveredAt: true,
+  branch: { select: { name: true } },
+  equipmentTypeId: true,
+  equipmentType: { select: { name: true } },
+  brand: true,
+  model: true,
+  serialNumber: true,
+  reportedFault: true,
+  customer: {
+    select: {
+      documentType: true,
+      documentNumber: true,
+      name: true,
+      whatsapp: true,
+      email: true,
+    },
+  },
+  // Cómo llegó por última vez a LISTO_PARA_ENTREGA (¿se reparó en tienda?).
+  events: {
+    where: { type: "STATUS_CHANGED", toStatus: "LISTO_PARA_ENTREGA" },
+    orderBy: { createdAt: "desc" },
+    take: 1,
+    select: { fromStatus: true },
+  },
+} satisfies Prisma.ServiceOrderSelect;
+
+/** Reingresos de la orden que aún no terminan (para no duplicarlos). */
+function activeReentriesSelect(finalStatuses: readonly OrderStatus[]) {
+  return {
+    where: { status: { notIn: [...finalStatuses] } },
+    orderBy: { createdAt: "asc" },
+    take: 1,
+    select: { number: true },
+  } satisfies Prisma.ServiceOrder$reentriesArgs;
+}
+
+/**
+ * Órdenes ENTREGADO de cualquier sucursal por número exacto o por documento
+ * del cliente, de la entrega más reciente a la más antigua.
+ */
+export function findReentryCandidates(
+  search: { number: string } | { documentNumber: string },
+  finalStatuses: readonly OrderStatus[],
+  take: number,
+) {
+  return prisma.serviceOrder.findMany({
+    where: {
+      status: "ENTREGADO",
+      ...("number" in search
+        ? { number: search.number }
+        : { customer: { documentNumber: search.documentNumber } }),
+    },
+    orderBy: { deliveredAt: "desc" },
+    take,
+    select: {
+      ...reentrySourceSelect,
+      reentries: activeReentriesSelect(finalStatuses),
+    },
+  });
+}
+
+export function findReentrySource(
+  id: string,
+  finalStatuses: readonly OrderStatus[],
+) {
+  return prisma.serviceOrder.findUnique({
+    where: { id },
+    select: {
+      ...reentrySourceSelect,
+      reentries: activeReentriesSelect(finalStatuses),
+    },
+  });
+}
+
+export type CreateReentryOutcome =
+  | { ok: true; id: string; number: string }
+  /** La original ya no está entregada. */
+  | { ok: false; reason: "changed" }
+  /** Otro reingreso de la misma original se registró mientras tanto. */
+  | { ok: false; reason: "in_progress"; number: string };
+
+/**
+ * Registra la orden de reingreso. Si queda vinculada a la original, primero
+ * bloquea la fila de la original (UPDATE) para que dos reingresos simultáneos
+ * no pasen los dos el control de "reingreso en curso", y lo vuelve a revisar
+ * dentro de la transacción.
+ */
+export function createReentryOrder(
+  data: NewServiceOrder,
+  reentry: { originalOrderId: string | null; note: string },
+  finalStatuses: readonly OrderStatus[],
+): Promise<CreateReentryOutcome> {
   return prisma.$transaction(async (tx) => {
-    const branch = await tx.branch.update({
-      where: { id: data.branchId },
-      data: { orderCounter: { increment: 1 } },
-      select: { prefix: true, orderCounter: true },
-    });
-    const number = formatOrderNumber(branch.prefix, branch.orderCounter);
-
-    const customer = await tx.customer.upsert({
-      where: {
-        documentType_documentNumber: {
-          documentType: data.customer.documentType,
-          documentNumber: data.customer.documentNumber,
+    if (reentry.originalOrderId) {
+      const { count } = await tx.serviceOrder.updateMany({
+        where: { id: reentry.originalOrderId, status: "ENTREGADO" },
+        data: { updatedAt: new Date() },
+      });
+      if (count === 0) return { ok: false, reason: "changed" };
+      const active = await tx.serviceOrder.findFirst({
+        where: {
+          originalOrderId: reentry.originalOrderId,
+          status: { notIn: [...finalStatuses] },
         },
-      },
-      create: data.customer,
-      update: {
-        whatsapp: data.customer.whatsapp,
-        email: data.customer.email,
-      },
-      select: { id: true },
-    });
-
-    return tx.serviceOrder.create({
-      data: {
-        number,
-        trackingToken: data.trackingToken,
-        type: data.type,
-        status: data.statusChange?.toStatus ?? data.status,
-        receivedAt: data.receivedAt,
-        ...(data.warranty ?? {}),
-        branchId: data.branchId,
-        customerId: customer.id,
-        createdById: data.createdById,
-        equipmentTypeId: data.equipmentTypeId,
-        brand: data.brand,
-        model: data.model,
-        serialNumber: data.serialNumber,
-        reportedFault: data.reportedFault,
-        accessories: data.accessories,
-        accessoriesOther: data.accessoriesOther,
-        physicalConditions: data.physicalConditions,
-        physicalNotes: data.physicalNotes,
-        photos: {
-          create: data.photoPublicIds.map((publicId) => ({ publicId })),
-        },
-        events: {
-          create: [
-            {
-              type: "CREATED",
-              actorId: data.createdById,
-              toStatus: data.status,
-              detail: `Orden ${number} registrada.`,
-              createdAt: data.receivedAt,
-            },
-            // Un milisegundo después, para que el historial quede en orden.
-            ...(data.statusChange
-              ? [
-                  {
-                    type: "STATUS_CHANGED" as const,
-                    actorId: data.createdById,
-                    fromStatus: data.status,
-                    toStatus: data.statusChange.toStatus,
-                    detail: data.statusChange.detail,
-                    createdAt: new Date(data.receivedAt.getTime() + 1),
-                  },
-                ]
-              : []),
-          ],
-        },
-      },
-      select: { id: true, number: true },
-    });
+        select: { number: true },
+      });
+      if (active) {
+        return { ok: false, reason: "in_progress", number: active.number };
+      }
+    }
+    const order = await insertServiceOrder(tx, data, reentry);
+    return { ok: true, ...order };
   });
 }
 
@@ -261,6 +402,12 @@ export function findOrderDetail(id: string) {
       creditNoteType: true,
       creditNoteProduct: true,
       creditNoteAmount: true,
+      isPriority: true,
+      originalOrder: { select: { id: true, number: true, branchId: true } },
+      reentries: {
+        orderBy: { createdAt: "asc" },
+        select: { id: true, number: true, branchId: true },
+      },
       branch: {
         select: {
           name: true,
