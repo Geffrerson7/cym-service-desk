@@ -12,14 +12,19 @@ import {
 import { customerLookupSchema } from "@/lib/schemas/customer";
 import {
   orderCreateSchema,
+  orderReentrySchema,
   orderStatusChangeSchema,
+  reentrySearchSchema,
 } from "@/lib/schemas/order";
 import { getCurrentUser } from "@/services/auth";
 import {
   changeOrderStatus,
   type CustomerMatch,
   createOrder,
+  createReentryOrder,
   lookupCustomer,
+  type ReentryCandidate,
+  searchReentryCandidates,
 } from "@/services/orders";
 
 function logUnexpected(action: string, userId: string, error: unknown) {
@@ -61,6 +66,81 @@ export async function lookupCustomerAction(
   }
 }
 
+/** Fotos del formulario como bytes; el servicio valida su tipo y tamaño. */
+async function photoBytes(formData: FormData): Promise<Uint8Array[]> {
+  const files = formData
+    .getAll("photos")
+    .filter((file): file is File => file instanceof File && file.size > 0);
+  return Promise.all(
+    files.map(async (file) => new Uint8Array(await file.arrayBuffer())),
+  );
+}
+
+/** Busca la orden entregada de un reingreso (HU-30, criterio 1). */
+export async function searchReentryAction(
+  query: string,
+): Promise<ActionResult<ReentryCandidate[]>> {
+  const user = await getCurrentUser();
+  if (!user) return fail(SESSION_EXPIRED);
+
+  const parsed = reentrySearchSchema.safeParse(query);
+  if (!parsed.success) {
+    return fail(parsed.error.issues[0]?.message ?? UNEXPECTED_ERROR);
+  }
+
+  try {
+    return await searchReentryCandidates(user, parsed.data);
+  } catch (error) {
+    logUnexpected("searchReentryAction", user.id, error);
+    return fail(UNEXPECTED_ERROR);
+  }
+}
+
+/** Registra el reingreso de una orden entregada (HU-30). */
+export async function createReentryOrderAction(
+  originalOrderId: string,
+  _previous: ActionResult<{
+    id: string;
+    number: string;
+    withinWarranty: boolean;
+  }> | null,
+  formData: FormData,
+): Promise<
+  ActionResult<{ id: string; number: string; withinWarranty: boolean }>
+> {
+  const user = await getCurrentUser();
+  if (!user) return fail(SESSION_EXPIRED);
+
+  const parsed = orderReentrySchema.safeParse({
+    branchId: text(formData, "branchId") || undefined,
+    reportedFault: text(formData, "reportedFault"),
+    accessories: formData.getAll("accessories"),
+    accessoriesOther: text(formData, "accessoriesOther"),
+    physicalConditions: formData.getAll("physicalConditions"),
+    physicalNotes: text(formData, "physicalNotes"),
+  });
+  if (!parsed.success) return failFromZod(parsed.error);
+
+  let result: ActionResult<{
+    id: string;
+    number: string;
+    withinWarranty: boolean;
+  }>;
+  try {
+    result = await createReentryOrder(
+      user,
+      originalOrderId,
+      parsed.data,
+      await photoBytes(formData),
+    );
+  } catch (error) {
+    logUnexpected("createReentryOrderAction", user.id, error);
+    return fail(UNEXPECTED_ERROR);
+  }
+  if (result.ok) refresh();
+  return result;
+}
+
 /** Registra una orden de servicio (HU-04 a HU-07). */
 export async function createOrderAction(
   _previous: ActionResult<{ id: string; number: string }> | null,
@@ -96,13 +176,7 @@ export async function createOrderAction(
   let result: ActionResult<{ id: string; number: string }>;
   try {
     // El tipo y el tamaño de cada foto se validan en el servicio, por sus bytes.
-    const files = formData
-      .getAll("photos")
-      .filter((file): file is File => file instanceof File && file.size > 0);
-    const photos = await Promise.all(
-      files.map(async (file) => new Uint8Array(await file.arrayBuffer())),
-    );
-    result = await createOrder(user, parsed.data, photos);
+    result = await createOrder(user, parsed.data, await photoBytes(formData));
   } catch (error) {
     logUnexpected("createOrderAction", user.id, error);
     return fail(UNEXPECTED_ERROR);

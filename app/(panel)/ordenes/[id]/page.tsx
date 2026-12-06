@@ -4,6 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { type ReactNode, Suspense } from "react";
 
+import { OrderPriorityTag } from "@/components/order-priority-tag";
 import { OrderStatusBadge } from "@/components/order-status-badge";
 import { NoAccess } from "@/components/panel/no-access";
 import { Alert } from "@/components/ui/alert";
@@ -33,6 +34,7 @@ import {
   getOrderDetail,
   getOrderEditOptions,
   listAssignableTechnicians,
+  type LinkedOrder,
   listTransferDestinations,
   type OrderDetail,
 } from "@/services/orders";
@@ -119,6 +121,7 @@ async function Detail({
               {order.number}
             </h1>
             <OrderStatusBadge status={order.status} />
+            {order.isPriority ? <OrderPriorityTag /> : null}
           </div>
           <p className="text-sm text-fg-muted">
             {ORDER_TYPE_LABELS[order.type]} · Ingresó el{" "}
@@ -128,6 +131,23 @@ async function Detail({
           <p className="text-sm text-fg-muted">
             Registrada por {order.createdByName}
           </p>
+          {order.reentryOf ? (
+            <p className="text-sm text-fg">
+              Reingreso por garantía de servicio de{" "}
+              <OrderLink order={order.reentryOf} />
+            </p>
+          ) : null}
+          {order.reentries.length > 0 ? (
+            <p className="text-sm text-fg">
+              {order.reentries.length === 1 ? "Reingreso:" : "Reingresos:"}{" "}
+              {order.reentries.map((reentry, index) => (
+                <span key={reentry.id}>
+                  {index > 0 ? ", " : null}
+                  <OrderLink order={reentry} />
+                </span>
+              ))}
+            </p>
+          ) : null}
         </div>
         <div className="flex flex-wrap gap-2">
           {order.permissions.showTransfer ? (
@@ -631,6 +651,20 @@ function Panel({ title, children }: { title: string; children: ReactNode }) {
       <h2 className="text-base font-semibold text-fg">{title}</h2>
       {children}
     </section>
+  );
+}
+
+/** Número de otra orden: enlace si el usuario puede abrirla; si no, texto. */
+function OrderLink({ order }: { order: LinkedOrder }) {
+  return order.canOpen ? (
+    <Link
+      href={`/ordenes/${order.id}`}
+      className="rounded font-mono font-medium text-accent-ink underline-offset-4 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card focus-visible:outline-none"
+    >
+      {order.number}
+    </Link>
+  ) : (
+    <span className="font-mono font-medium">{order.number}</span>
   );
 }
 

@@ -143,7 +143,7 @@ export function OrderForm({
     setValues((current) => ({ ...current, [field]: value }));
   }
 
-  function bind(field: TextField) {
+  function bind(field: TextField): BindProps {
     return {
       id: field,
       name: field,
@@ -214,8 +214,6 @@ export function OrderForm({
       }
     });
   }
-
-  const otherChecked = values.accessories.includes("OTHER");
 
   return (
     <form action={formAction} className="flex flex-col gap-6" noValidate>
@@ -435,68 +433,16 @@ export function OrderForm({
         />
       </Section>
 
-      <Section title="Accesorios y estado físico">
-        <fieldset>
-          <legend className="text-sm font-medium text-fg">Accesorios</legend>
-          <div className="grid grid-cols-2 gap-x-4 sm:grid-cols-4">
-            {Object.entries(ACCESSORY_LABELS).map(([value, label]) => (
-              <Checkbox
-                key={value}
-                name="accessories"
-                value={value}
-                checked={values.accessories.includes(value)}
-                onChange={(event) =>
-                  toggle("accessories", value, event.target.checked)
-                }
-                disabled={isPending}
-              >
-                {label}
-              </Checkbox>
-            ))}
-          </div>
-        </fieldset>
-        {otherChecked ? (
-          <Input
-            {...bind("accessoriesOther")}
-            label="¿Qué otros accesorios?"
-            required
-            maxLength={120}
-          />
-        ) : null}
-
-        <fieldset>
-          <legend className="text-sm font-medium text-fg">Estado físico</legend>
-          <div className="grid grid-cols-2 gap-x-4 sm:grid-cols-3">
-            {Object.entries(PHYSICAL_CONDITION_LABELS).map(([value, label]) => (
-              <Checkbox
-                key={value}
-                name="physicalConditions"
-                value={value}
-                checked={values.physicalConditions.includes(value)}
-                onChange={(event) =>
-                  toggle("physicalConditions", value, event.target.checked)
-                }
-                disabled={isPending}
-              >
-                {label}
-              </Checkbox>
-            ))}
-          </div>
-        </fieldset>
-        <Textarea
-          {...bind("physicalNotes")}
-          label="Observaciones (opcional)"
-          maxLength={500}
-          rows={2}
-        />
-
-        <PhotoPicker
-          photos={photos}
-          onChange={setPhotos}
-          disabled={isPending}
-          error={errorFor("photos")}
-        />
-      </Section>
+      <IntakeConditionSection
+        accessories={values.accessories}
+        physicalConditions={values.physicalConditions}
+        onToggle={toggle}
+        bind={bind}
+        photos={photos}
+        onPhotosChange={setPhotos}
+        photosError={errorFor("photos")}
+        disabled={isPending}
+      />
 
       {state && !state.ok ? <Alert variant="error">{state.error}</Alert> : null}
 
@@ -516,7 +462,120 @@ export function OrderForm({
   );
 }
 
-function Section({ title, children }: { title: string; children: ReactNode }) {
+type BindProps = {
+  id: string;
+  name: string;
+  value: string;
+  onChange: (
+    event: ChangeEvent<
+      HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
+    >,
+  ) => void;
+  onBlur: () => void;
+  error: string | undefined;
+  disabled: boolean;
+};
+
+/**
+ * Accesorios, estado físico y fotos del ingreso (HU-07). La usan la orden
+ * nueva y el reingreso (HU-30), que registra de nuevo lo que deja el cliente.
+ */
+export function IntakeConditionSection({
+  accessories,
+  physicalConditions,
+  onToggle,
+  bind,
+  photos,
+  onPhotosChange,
+  photosError,
+  disabled,
+}: {
+  accessories: string[];
+  physicalConditions: string[];
+  onToggle: (
+    field: "accessories" | "physicalConditions",
+    value: string,
+    checked: boolean,
+  ) => void;
+  bind: (field: "accessoriesOther" | "physicalNotes") => BindProps;
+  photos: PickedPhoto[];
+  onPhotosChange: (photos: PickedPhoto[]) => void;
+  photosError: string | undefined;
+  disabled: boolean;
+}) {
+  return (
+    <Section title="Accesorios y estado físico">
+      <fieldset>
+        <legend className="text-sm font-medium text-fg">Accesorios</legend>
+        <div className="grid grid-cols-2 gap-x-4 sm:grid-cols-4">
+          {Object.entries(ACCESSORY_LABELS).map(([value, label]) => (
+            <Checkbox
+              key={value}
+              name="accessories"
+              value={value}
+              checked={accessories.includes(value)}
+              onChange={(event) =>
+                onToggle("accessories", value, event.target.checked)
+              }
+              disabled={disabled}
+            >
+              {label}
+            </Checkbox>
+          ))}
+        </div>
+      </fieldset>
+      {accessories.includes("OTHER") ? (
+        <Input
+          {...bind("accessoriesOther")}
+          label="¿Qué otros accesorios?"
+          required
+          maxLength={120}
+        />
+      ) : null}
+
+      <fieldset>
+        <legend className="text-sm font-medium text-fg">Estado físico</legend>
+        <div className="grid grid-cols-2 gap-x-4 sm:grid-cols-3">
+          {Object.entries(PHYSICAL_CONDITION_LABELS).map(([value, label]) => (
+            <Checkbox
+              key={value}
+              name="physicalConditions"
+              value={value}
+              checked={physicalConditions.includes(value)}
+              onChange={(event) =>
+                onToggle("physicalConditions", value, event.target.checked)
+              }
+              disabled={disabled}
+            >
+              {label}
+            </Checkbox>
+          ))}
+        </div>
+      </fieldset>
+      <Textarea
+        {...bind("physicalNotes")}
+        label="Observaciones (opcional)"
+        maxLength={500}
+        rows={2}
+      />
+
+      <PhotoPicker
+        photos={photos}
+        onChange={onPhotosChange}
+        disabled={disabled}
+        error={photosError}
+      />
+    </Section>
+  );
+}
+
+export function Section({
+  title,
+  children,
+}: {
+  title: string;
+  children: ReactNode;
+}) {
   return (
     <section className="flex flex-col gap-4 border-t border-line pt-5 first-of-type:border-t-0 first-of-type:pt-0">
       <h3 className="text-base font-semibold text-fg">{title}</h3>

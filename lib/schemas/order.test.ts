@@ -18,6 +18,10 @@ import {
   STA_MANAGEMENT_REQUIRED,
   STA_QUOTE_NOT_POSITIVE,
   STA_QUOTE_REQUIRED,
+  orderReentrySchema,
+  orderReentryWithBranchSchema,
+  REENTRY_SEARCH_INVALID,
+  reentrySearchSchema,
   staCreditNoteSchema,
   staExternalQuoteSchema,
   staReturnSchema,
@@ -610,6 +614,79 @@ describe("nota de crédito de la marca (HU-29)", () => {
     });
     expect(errors({ creditNoteType: "REFUND" })).toEqual({
       creditNoteType: CREDIT_NOTE_TYPE_REQUIRED,
+    });
+  });
+});
+
+describe("reingreso por garantía de servicio (HU-30)", () => {
+  it.each([
+    ["TRU-000123", "TRU-000123"],
+    [" tru-123 ", "TRU-000123"],
+    ["chi000045", "CHI-000045"],
+  ])("busca el número %j como %s", (query, number) => {
+    expect(reentrySearchSchema.parse(query)).toEqual({
+      kind: "number",
+      number,
+    });
+  });
+
+  it("busca por DNI o RUC", () => {
+    expect(reentrySearchSchema.parse("70451238")).toEqual({
+      kind: "document",
+      documentNumber: "70451238",
+    });
+    expect(reentrySearchSchema.parse("20601030013")).toEqual({
+      kind: "document",
+      documentNumber: "20601030013",
+    });
+  });
+
+  it.each(["", "Carla", "1234567", "TR-000123", "TRU-0001234"])(
+    "rechaza %j",
+    (query) => {
+      const result = reentrySearchSchema.safeParse(query);
+      expect(result.success).toBe(false);
+      if (result.success) return;
+      expect(result.error.issues[0]?.message).toBe(REENTRY_SEARCH_INVALID);
+    },
+  );
+
+  const reentry = {
+    reportedFault: " Vuelve a no cargar ",
+    accessories: ["CHARGER"],
+    accessoriesOther: "funda",
+    physicalConditions: [],
+    physicalNotes: "",
+  };
+
+  it("pide la falla; 'Otros' solo se guarda si se marcó", () => {
+    expect(orderReentrySchema.parse(reentry)).toEqual({
+      reportedFault: "Vuelve a no cargar",
+      accessories: ["CHARGER"],
+      accessoriesOther: null,
+      physicalConditions: [],
+      physicalNotes: null,
+    });
+    const result = orderReentrySchema.safeParse({
+      ...reentry,
+      reportedFault: "",
+      accessories: ["OTHER"],
+      accessoriesOther: "",
+    });
+    expect(result.success).toBe(false);
+    if (result.success) return;
+    expect(fieldErrorsFromZod(result.error)).toEqual({
+      reportedFault: "Describe la falla reportada.",
+      accessoriesOther: "Indica qué otros accesorios deja.",
+    });
+  });
+
+  it("el ADMIN_GENERAL debe elegir la sucursal", () => {
+    const result = orderReentryWithBranchSchema.safeParse(reentry);
+    expect(result.success).toBe(false);
+    if (result.success) return;
+    expect(fieldErrorsFromZod(result.error)).toEqual({
+      branchId: "Elige la sucursal.",
     });
   });
 });

@@ -202,6 +202,74 @@ export const orderCreateWithBranchSchema = z
 
 export type OrderCreateInput = z.infer<typeof orderCreateSchema>;
 
+// ── Reingreso por garantía de servicio (HU-30) ──────────────────
+
+export const REENTRY_SEARCH_INVALID =
+  "Escribe el número de orden (por ejemplo, TRU-000123) o el DNI o RUC del cliente.";
+
+/**
+ * Búsqueda de la orden original (HU-30, criterio 1): por número de orden
+ * (sin importar mayúsculas ni los ceros a la izquierda) o por el DNI (8
+ * dígitos) o RUC (11 dígitos) del cliente.
+ */
+export const reentrySearchSchema = z
+  .string({ error: REENTRY_SEARCH_INVALID })
+  .trim()
+  .transform((value, context) => {
+    const number = /^([A-Za-z]{3})-?(\d{1,6})$/.exec(value);
+    if (number) {
+      return {
+        kind: "number" as const,
+        number: `${number[1].toUpperCase()}-${number[2].padStart(6, "0")}`,
+      };
+    }
+    if (/^(\d{8}|\d{11})$/.test(value)) {
+      return { kind: "document" as const, documentNumber: value };
+    }
+    context.addIssue({ code: "custom", message: REENTRY_SEARCH_INVALID });
+    return z.NEVER;
+  });
+
+export type ReentrySearch = z.output<typeof reentrySearchSchema>;
+
+const reentryFields = {
+  /** Solo lo usa el ADMIN_GENERAL; al ADMIN_SUCURSAL se le asigna su sucursal. */
+  branchId: z.string().trim().optional(),
+  reportedFault: orderFields.reportedFault,
+  accessories: accessoriesSchema,
+  accessoriesOther: optionalText(120),
+  physicalConditions: conditionsSchema,
+  physicalNotes: optionalText(500),
+};
+
+/**
+ * Datos del reingreso (HU-30): el cliente y el equipo se copian de la orden
+ * original en el servidor; aquí solo va lo que se registra de nuevo en el
+ * mostrador: la falla, los accesorios y el estado físico.
+ */
+export const orderReentrySchema = z
+  .object(reentryFields)
+  .superRefine(refineAccessories, onlyIfValid(ACCESSORY_KEYS))
+  .transform((order) => ({
+    ...order,
+    accessoriesOther: order.accessories.includes("OTHER")
+      ? order.accessoriesOther
+      : null,
+  }));
+
+/** Variante del formulario del ADMIN_GENERAL: la sucursal es obligatoria. */
+export const orderReentryWithBranchSchema = z
+  .object({
+    ...reentryFields,
+    branchId: z
+      .string({ error: "Elige la sucursal." })
+      .trim()
+      .min(1, { error: "Elige la sucursal." }),
+  })
+  .superRefine(refineAccessories, onlyIfValid(ACCESSORY_KEYS));
+
+export type OrderReentryInput = z.output<typeof orderReentrySchema>;
+
 /** Valores del filtro "Envío a la marca" en la URL (?envio=…). */
 export const STA_SHIPMENT_FILTERS = ["por-enviar", "en-la-marca"] as const;
 export type StaShipmentFilter = (typeof STA_SHIPMENT_FILTERS)[number];
