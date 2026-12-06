@@ -6,10 +6,12 @@ import { LogoutIcon } from "@/components/icons/user-icons";
 import { PublicStatusBadge } from "@/components/order-status-badge";
 import { Button } from "@/components/ui/button";
 import { TRACKING_ACCESS_COOKIE } from "@/lib/tracking-access";
+import { trackingSteps } from "@/lib/tracking-steps";
 import { getTrackingView, type PublicOrder } from "@/services/tracking";
 
 import { leaveTrackingAction } from "./actions";
 import { QuoteResponse } from "./quote-response";
+import { StatusStepper } from "./status-stepper";
 import { TrackingAccessForm } from "./tracking-access-form";
 
 export const metadata: Metadata = {
@@ -90,16 +92,23 @@ function OrderStatusView({
             Estado de tu equipo
           </h1>
         </div>
-        <div className="flex flex-col items-start gap-2">
+        <div className="self-start">
           <PublicStatusBadge status={order.status} />
-          {order.statusNote ? (
-            <p className="text-fg">{order.statusNote}</p>
-          ) : null}
         </div>
-        <dl className="grid gap-3 border-t border-line pt-4 text-sm">
+        <dl className="text-sm">
           <Field label="Equipo">{order.equipment}</Field>
-          <Field label="Fecha de ingreso">{order.receivedOn}</Field>
         </dl>
+        <div className="border-t border-line pt-4">
+          <StatusStepper
+            steps={trackingSteps({
+              status: order.status,
+              receivedOn: order.receivedOn,
+              statusNote: order.statusNote,
+              quoteResponse: order.quote?.response ?? null,
+              quotePreparing: order.quotePreparing,
+            })}
+          />
+        </div>
       </Card>
 
       {order.quote ? (
