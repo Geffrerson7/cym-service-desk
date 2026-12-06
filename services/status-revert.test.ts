@@ -100,6 +100,14 @@ describe("revertCleanup", () => {
     expect(revertCleanup("ENVIADO_A_STA").data).toEqual({
       staResolution: null,
       staReturnedAt: null,
+      staQuoteAmount: null,
+      staQuoteResponse: null,
+      staQuoteRespondedAt: null,
+    });
+    // HU-28: al deshacer la respuesta del cliente, vuelve a quedar pendiente.
+    expect(revertCleanup("ESPERANDO_APROB_STA").data).toEqual({
+      staQuoteResponse: "PENDING",
+      staQuoteRespondedAt: null,
     });
     expect(revertCleanup("EN_DIAGNOSTICO")).toEqual({ data: {}, effect: null });
   });

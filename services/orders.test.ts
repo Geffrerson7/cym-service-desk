@@ -1,7 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { OrderStatus } from "@/generated/prisma/enums";
-import type { OrderCreateInput } from "@/lib/schemas/order";
+import { formatPEN } from "@/lib/money";
+import {
+  type OrderCreateInput,
+  STA_MANAGEMENT_REQUIRED,
+} from "@/lib/schemas/order";
 import type { SessionUser } from "@/services/auth";
 import { DEMO_READ_ONLY, FORBIDDEN } from "@/services/authorization";
 
@@ -22,6 +26,7 @@ const orderRepo = vi.hoisted(() => ({
   findOrderForShipment: vi.fn(),
   registerStaShipment: vi.fn(),
   registerStaReturn: vi.fn(),
+  registerStaExternalQuote: vi.fn(),
   listStatusEvents: vi.fn(),
   revertOrderStatus: vi.fn(),
   transferOrder: vi.fn(),
@@ -56,6 +61,14 @@ vi.mock("@/repositories/staff-repository", () => staffRepo);
 vi.mock("@/services/media", () => media);
 const decolecta = vi.hoisted(() => ({ findOfficialName: vi.fn() }));
 vi.mock("@/services/decolecta", () => decolecta);
+const settings = vi.hoisted(() => ({
+  getGlobalTariffs: vi.fn(async () => ({
+    minDiagnosisFeeCents: 3000,
+    managementFeeCents: 5000,
+    serviceWarrantyDays: 60,
+  })),
+}));
+vi.mock("@/services/settings", () => settings);
 
 const {
   assignTechnician,
@@ -89,6 +102,7 @@ const {
   SHIPMENT_BEFORE_INTAKE,
   SHIPMENT_NOT_AT_STA,
   registerStaReturn,
+  registerStaExternalQuote,
   RETURN_BEFORE_SHIPMENT,
   RETURN_NOT_AT_STA,
   transferOrder,
@@ -506,6 +520,7 @@ const storedOrder = {
   staSentAt: null,
   staResolution: null,
   staReturnedAt: null,
+  managementFeeOverride: null,
   brand: null,
   model: null,
   serialNumber: null,
@@ -584,6 +599,8 @@ describe("getOrderDetail (HU-09)", () => {
       canStaShipment: false,
       showStaReturn: false,
       canStaReturn: false,
+      showStaQuoteNotice: false,
+      canStaQuoteNotice: false,
       // HU-24: orden activa de su sucursal.
       showTransfer: true,
       canTransfer: true,
@@ -688,6 +705,8 @@ describe("getOrderDetail (HU-09)", () => {
       canStaShipment: false,
       showStaReturn: false,
       canStaReturn: false,
+      showStaQuoteNotice: false,
+      canStaQuoteNotice: false,
       showTransfer: true,
       canTransfer: false,
     });
@@ -2095,6 +2114,9 @@ describe("getOrderDetail: envío a la marca (HU-18)", () => {
       sentOn: null,
       resolution: null,
       returnedOn: null,
+      quote: null,
+      managementFeeCents: null,
+      suggestedManagementFeeCents: null,
     });
     // Sin envío registrado todavía no se registra la respuesta (HU-19).
     expect(admin.order.permissions.showStaReturn).toBe(false);
@@ -2130,6 +2152,10 @@ describe("getOrderDetail: envío a la marca (HU-18)", () => {
       sentOn: "03/12/2026",
       resolution: null,
       returnedOn: null,
+      quote: null,
+      managementFeeCents: null,
+      // Precarga la gestión global en "Registrar respuesta de la marca".
+      suggestedManagementFeeCents: 5000,
     });
     // HU-19: ya en la marca, el administrador registra la respuesta.
     expect(inBrand.order.permissions.showStaReturn).toBe(true);
@@ -2172,6 +2198,7 @@ describe("registerStaReturn (HU-19)", () => {
     branchId: "b1",
     staName: "Servitec Lima",
     staSentAt: sentAt,
+    managementFeeOverride: null,
   };
 
   beforeEach(() => {
@@ -2179,32 +2206,98 @@ describe("registerStaReturn (HU-19)", () => {
     orderRepo.registerStaReturn.mockResolvedValue(true);
   });
 
-  it.each([
-    ["WARRANTY_APPROVED", "Garantía aprobada (reparado o cambiado)"],
-    ["USER_FAULT", "Falla de usuario"],
-  ] as const)(
-    "con %s pasa a LISTO_ENTREGA_GARANTIA y guarda la resolución y la fecha",
-    async (resolution, label) => {
-      await expect(
-        registerStaReturn(branchAdmin, "o1", {
-          resolution,
-          returnedAt: "2026-12-10",
-        }),
-      ).resolves.toEqual({
-        ok: true,
-        data: { status: "LISTO_ENTREGA_GARANTIA" },
-      });
-      expect(orderRepo.registerStaReturn).toHaveBeenCalledWith({
-        orderId: "o1",
-        actorId: "recepcion",
-        expectedSentAt: sentAt,
-        resolution,
-        returnedAt: new Date("2026-12-10T00:00:00Z"),
-        toStatus: "LISTO_ENTREGA_GARANTIA",
-        detail: `${label}. Retorno el 10/12/2026.`,
-      });
-    },
-  );
+  it("con garantía aprobada pasa a LISTO_ENTREGA_GARANTIA y guarda la resolución y la fecha, sin gestión", async () => {
+    await expect(
+      registerStaReturn(branchAdmin, "o1", {
+        resolution: "WARRANTY_APPROVED",
+        returnedAt: "2026-12-10",
+      }),
+    ).resolves.toEqual({
+      ok: true,
+      data: { status: "LISTO_ENTREGA_GARANTIA" },
+    });
+    expect(orderRepo.registerStaReturn).toHaveBeenCalledWith({
+      orderId: "o1",
+      actorId: "recepcion",
+      expectedSentAt: sentAt,
+      resolution: "WARRANTY_APPROVED",
+      returnedAt: new Date("2026-12-10T00:00:00Z"),
+      toStatus: "LISTO_ENTREGA_GARANTIA",
+      detail: "Garantía aprobada (reparado o cambiado). Retorno el 10/12/2026.",
+      management: null,
+    });
+  });
+
+  it("con falla de usuario guarda la gestión del STA y, si cambia, el ajuste de tarifa", async () => {
+    await expect(
+      registerStaReturn(branchAdmin, "o1", {
+        resolution: "USER_FAULT",
+        returnedAt: "2026-12-10",
+        managementFee: 8000,
+      }),
+    ).resolves.toEqual({
+      ok: true,
+      data: { status: "LISTO_ENTREGA_GARANTIA" },
+    });
+    expect(orderRepo.registerStaReturn).toHaveBeenCalledWith({
+      orderId: "o1",
+      actorId: "recepcion",
+      expectedSentAt: sentAt,
+      resolution: "USER_FAULT",
+      returnedAt: new Date("2026-12-10T00:00:00Z"),
+      toStatus: "LISTO_ENTREGA_GARANTIA",
+      detail: `Falla de usuario. Retorno el 10/12/2026. Gestión de garantía: ${formatPEN(8000)}.`,
+      management: {
+        amount: "80.00",
+        adjustedDetail: `Monto de gestión: de ${formatPEN(5000)} a ${formatPEN(8000)}. Motivo: tarifa de gestión de Servitec Lima.`,
+      },
+    });
+  });
+
+  it("si la gestión no cambia (la de la orden o la global), no hay ajuste de tarifa", async () => {
+    await registerStaReturn(general, "o1", {
+      resolution: "USER_FAULT",
+      returnedAt: "2026-12-10",
+      managementFee: 5000,
+    });
+    expect(orderRepo.registerStaReturn).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        management: { amount: "50.00", adjustedDetail: null },
+      }),
+    );
+
+    // La orden ya tenía su propia gestión: se compara con esa.
+    orderRepo.findOrderForShipment.mockResolvedValue({
+      ...stored,
+      managementFeeOverride: {
+        toFixed: (digits: number) => (0).toFixed(digits),
+      },
+    });
+    await registerStaReturn(general, "o1", {
+      resolution: "USER_FAULT",
+      returnedAt: "2026-12-10",
+      managementFee: 0,
+    });
+    expect(orderRepo.registerStaReturn).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        management: { amount: "0.00", adjustedDetail: null },
+      }),
+    );
+  });
+
+  it("falla de usuario sin gestión se rechaza", async () => {
+    await expect(
+      registerStaReturn(general, "o1", {
+        resolution: "USER_FAULT",
+        returnedAt: "2026-12-10",
+      }),
+    ).resolves.toEqual({
+      ok: false,
+      error: STA_MANAGEMENT_REQUIRED,
+      fieldErrors: { managementFee: STA_MANAGEMENT_REQUIRED },
+    });
+    expect(orderRepo.registerStaReturn).not.toHaveBeenCalled();
+  });
 
   it("la fecha de retorno no puede ser anterior al envío (el mismo día sí)", async () => {
     const error =
@@ -2213,6 +2306,7 @@ describe("registerStaReturn (HU-19)", () => {
       registerStaReturn(general, "o1", {
         resolution: "USER_FAULT",
         returnedAt: "2026-12-02",
+        managementFee: 5000,
       }),
     ).resolves.toEqual({
       ok: false,
@@ -2223,6 +2317,7 @@ describe("registerStaReturn (HU-19)", () => {
       registerStaReturn(general, "o1", {
         resolution: "USER_FAULT",
         returnedAt: "2026-12-03",
+        managementFee: 5000,
       }),
     ).resolves.toMatchObject({ ok: true });
   });
@@ -2277,8 +2372,161 @@ describe("registerStaReturn (HU-19)", () => {
       registerStaReturn(general, "o1", {
         resolution: "USER_FAULT",
         returnedAt: "2026-12-10",
+        managementFee: 5000,
       }),
     ).resolves.toEqual({ ok: false, error: ORDER_CHANGED });
+  });
+});
+
+describe("registerStaExternalQuote (HU-28)", () => {
+  const sentAt = new Date("2026-12-03T00:00:00Z");
+  const stored = {
+    id: "o1",
+    status: "ENVIADO_A_STA",
+    receivedAt: new Date("2026-12-02T15:00:00Z"),
+    branchId: "b1",
+    staName: "Servitec Lima",
+    staSentAt: sentAt,
+    managementFeeOverride: null,
+  };
+
+  beforeEach(() => {
+    orderRepo.findOrderForShipment.mockResolvedValue(stored);
+    orderRepo.registerStaExternalQuote.mockResolvedValue(true);
+  });
+
+  it("pasa a ESPERANDO_APROB_STA y guarda el monto con el historial (criterio 1)", async () => {
+    await expect(
+      registerStaExternalQuote(branchAdmin, "o1", {
+        amount: 35050,
+        managementFee: 7000,
+      }),
+    ).resolves.toEqual({ ok: true, data: { status: "ESPERANDO_APROB_STA" } });
+    expect(orderRepo.registerStaExternalQuote).toHaveBeenCalledWith({
+      orderId: "o1",
+      actorId: "recepcion",
+      expectedSentAt: sentAt,
+      amount: "350.50",
+      toStatus: "ESPERANDO_APROB_STA",
+      detail: `Cotización externa: reparación de la marca por ${formatPEN(35050)}. Gestión de garantía: ${formatPEN(7000)}.`,
+      management: {
+        amount: "70.00",
+        adjustedDetail: `Monto de gestión: de ${formatPEN(5000)} a ${formatPEN(7000)}. Motivo: tarifa de gestión de Servitec Lima.`,
+      },
+    });
+  });
+
+  it("primero se registra el envío, y solo en Enviado a la marca", async () => {
+    orderRepo.findOrderForShipment.mockResolvedValue({
+      ...stored,
+      staName: null,
+      staSentAt: null,
+    });
+    await expect(
+      registerStaExternalQuote(general, "o1", {
+        amount: 10000,
+        managementFee: 5000,
+      }),
+    ).resolves.toEqual({ ok: false, error: RETURN_BEFORE_SHIPMENT });
+
+    orderRepo.findOrderForShipment.mockResolvedValue({
+      ...stored,
+      status: "ESPERANDO_APROB_STA",
+    });
+    await expect(
+      registerStaExternalQuote(general, "o1", {
+        amount: 10000,
+        managementFee: 5000,
+      }),
+    ).resolves.toEqual({ ok: false, error: RETURN_NOT_AT_STA });
+    expect(orderRepo.registerStaExternalQuote).not.toHaveBeenCalled();
+  });
+
+  it("demo, técnico y administrador de otra sucursal no pueden", async () => {
+    const input = { amount: 10000, managementFee: 5000 };
+    await expect(registerStaExternalQuote(demo, "o1", input)).resolves.toEqual({
+      ok: false,
+      error: DEMO_READ_ONLY,
+    });
+    await expect(
+      registerStaExternalQuote(technician, "o1", input),
+    ).resolves.toEqual({ ok: false, error: FORBIDDEN });
+    await expect(
+      registerStaExternalQuote({ ...branchAdmin, branchId: "b9" }, "o1", input),
+    ).resolves.toEqual({ ok: false, error: FORBIDDEN });
+    expect(orderRepo.registerStaExternalQuote).not.toHaveBeenCalled();
+  });
+
+  it("si otra persona cambió la orden mientras tanto, se rechaza", async () => {
+    orderRepo.registerStaExternalQuote.mockResolvedValue(false);
+    await expect(
+      registerStaExternalQuote(general, "o1", {
+        amount: 10000,
+        managementFee: 5000,
+      }),
+    ).resolves.toEqual({ ok: false, error: ORDER_CHANGED });
+  });
+});
+
+describe("getOrderDetail: cotización de la marca (HU-28)", () => {
+  const quoted = {
+    ...storedOrder,
+    type: "WARRANTY",
+    status: "ESPERANDO_APROB_STA",
+    technicianId: "t1",
+    staName: "Servitec Lima",
+    staSentAt: new Date("2026-12-03T00:00:00Z"),
+    staResolution: "EXTERNAL_QUOTE",
+    staQuoteAmount: { toFixed: (digits: number) => (350).toFixed(digits) },
+    staQuoteResponse: "PENDING",
+    staQuoteRespondedAt: null,
+    managementFeeOverride: {
+      toFixed: (digits: number) => (70).toFixed(digits),
+    },
+  };
+
+  it("muestra el monto y la respuesta pendiente; el aviso por WhatsApp es de los administradores", async () => {
+    orderRepo.findOrderDetail.mockResolvedValue(quoted);
+    const admin = await getOrderDetail(branchAdmin, "o1");
+    if (admin.status !== "ok") throw new Error("se esperaba ok");
+    expect(admin.order.staShipment).toMatchObject({
+      state: null,
+      resolution: "Cotización externa",
+      returnedOn: null,
+      quote: { amountCents: 35000, response: "PENDING", respondedAt: null },
+      managementFeeCents: 7000,
+      suggestedManagementFeeCents: null,
+    });
+    expect(admin.order.permissions.showStaQuoteNotice).toBe(true);
+    expect(admin.order.permissions.canStaQuoteNotice).toBe(true);
+    expect(admin.order.permissions.showStaReturn).toBe(false);
+
+    const demoView = await getOrderDetail(demo, "o1");
+    if (demoView.status !== "ok") throw new Error("se esperaba ok");
+    expect(demoView.order.permissions.showStaQuoteNotice).toBe(true);
+    expect(demoView.order.permissions.canStaQuoteNotice).toBe(false);
+
+    const tech = await getOrderDetail(technician, "o1");
+    if (tech.status !== "ok") throw new Error("se esperaba ok");
+    expect(tech.order.permissions.showStaQuoteNotice).toBe(false);
+  });
+
+  it("ya respondida no ofrece el aviso", async () => {
+    const respondedAt = new Date("2026-12-06T15:00:00Z");
+    orderRepo.findOrderDetail.mockResolvedValue({
+      ...quoted,
+      status: "LISTO_ENTREGA_GARANTIA",
+      staQuoteResponse: "APPROVED",
+      staQuoteRespondedAt: respondedAt,
+    });
+    const result = await getOrderDetail(general, "o1");
+    if (result.status !== "ok") throw new Error("se esperaba ok");
+    expect(result.order.staShipment?.quote).toEqual({
+      amountCents: 35000,
+      response: "APPROVED",
+      respondedAt,
+    });
+    expect(result.order.permissions.showStaQuoteNotice).toBe(false);
   });
 });
 

@@ -10,10 +10,12 @@ import type {
   OrderStatus,
   OrderType,
   PhysicalCondition,
+  QuoteResponse,
   WarrantyCause,
 } from "@/generated/prisma/enums";
 import { type ActionResult, fail, ok } from "@/lib/action-result";
 import { validateEvidencePhotos } from "@/lib/image-validation";
+import { centsToDecimalString, decimalToCents, formatPEN } from "@/lib/money";
 import {
   STA_RESOLUTION_LABELS,
   type StaShipmentState,
@@ -34,10 +36,13 @@ import type {
   OrderFilters,
   OrderStatusChangeInput,
   OrderTransferInput,
+  StaExternalQuoteInput,
   StaReturnInput,
   StaShipmentInput,
+  StaUserFaultInput,
   WarrantyPurchaseInput,
 } from "@/lib/schemas/order";
+import { STA_MANAGEMENT_REQUIRED } from "@/lib/schemas/order";
 import * as branchRepository from "@/repositories/branch-repository";
 import * as customerRepository from "@/repositories/customer-repository";
 import * as equipmentTypeRepository from "@/repositories/equipment-type-repository";
@@ -70,6 +75,7 @@ import {
   type TransitionAction,
 } from "@/services/order-state-machine";
 import { findOfficialName } from "@/services/decolecta";
+import { getGlobalTariffs } from "@/services/settings";
 import { previousStatus, revertCleanup } from "@/services/status-revert";
 import {
   decideWarrantyIntake,
@@ -408,6 +414,22 @@ export type OrderDetail = {
     /** Respuesta de la marca y fecha de retorno (HU-19); null si no hay. */
     resolution: string | null;
     returnedOn: string | null;
+    /** Cotización externa de la marca (HU-28); null si no hay. */
+    quote: {
+      amountCents: number;
+      response: QuoteResponse;
+      respondedAt: Date | null;
+    } | null;
+    /**
+     * Gestión que cobra el STA, registrada con "Falla de usuario" o
+     * "Cotización externa"; null con otra respuesta o sin respuesta.
+     */
+    managementFeeCents: number | null;
+    /**
+     * Gestión con la que se precarga "Registrar respuesta de la marca": la de
+     * la orden o, si no tiene, la global. null si no se puede registrar.
+     */
+    suggestedManagementFeeCents: number | null;
   } | null;
   /** Causa de la falla que clasificó el técnico (HU-17); null si no hay. */
   warrantyCause: { label: string; reason: string | null } | null;
@@ -458,6 +480,9 @@ export type OrderDetail = {
     /** Registrar la respuesta de la marca (HU-19): ya enviada a la marca. */
     showStaReturn: boolean;
     canStaReturn: boolean;
+    /** Avisar por WhatsApp de la cotización de la marca pendiente (HU-28). */
+    showStaQuoteNotice: boolean;
+    canStaQuoteNotice: boolean;
     /** Transferir a otra sucursal (HU-24): orden no entregada ni cerrada. */
     showTransfer: boolean;
     canTransfer: boolean;
@@ -488,6 +513,15 @@ export async function getOrderDetail(
   const canMutate = checkOrderAdminMutation(user, order.branchId) === null;
   const activeOrder = isActiveStatus(order.status);
   const media = isMediaConfigured();
+  const staReturnVisible =
+    staShipmentState(order) === "SENT" && (canMutate || user.role === "DEMO");
+  const orderManagementCents =
+    order.managementFeeOverride !== null
+      ? decimalToCents(order.managementFeeOverride)
+      : null;
+  const suggestedManagementFeeCents = staReturnVisible
+    ? (orderManagementCents ?? (await getGlobalTariffs()).managementFeeCents)
+    : null;
 
   return {
     status: "ok",
@@ -546,6 +580,20 @@ export async function getOrderDetail(
               returnedOn: order.staReturnedAt
                 ? formatPlainDate(dbDateToPlainDate(order.staReturnedAt))
                 : null,
+              quote:
+                order.staQuoteAmount && order.staQuoteResponse
+                  ? {
+                      amountCents: decimalToCents(order.staQuoteAmount),
+                      response: order.staQuoteResponse,
+                      respondedAt: order.staQuoteRespondedAt,
+                    }
+                  : null,
+              managementFeeCents:
+                order.staResolution === "USER_FAULT" ||
+                order.staResolution === "EXTERNAL_QUOTE"
+                  ? orderManagementCents
+                  : null,
+              suggestedManagementFeeCents,
             }
           : null,
       warrantyCause: order.warrantyCause
@@ -599,10 +647,11 @@ export async function getOrderDetail(
           order.status === "ENVIADO_A_STA" &&
           (canMutate || user.role === "DEMO"),
         canStaShipment: order.status === "ENVIADO_A_STA" && canMutate,
-        showStaReturn:
-          staShipmentState(order) === "SENT" &&
-          (canMutate || user.role === "DEMO"),
+        showStaReturn: staReturnVisible,
         canStaReturn: staShipmentState(order) === "SENT" && canMutate,
+        showStaQuoteNotice:
+          awaitsStaQuoteResponse(order) && (canMutate || user.role === "DEMO"),
+        canStaQuoteNotice: awaitsStaQuoteResponse(order) && canMutate,
         // HU-24: no en órdenes entregadas ni cerradas con nota de crédito.
         showTransfer: activeOrder && (canMutate || user.role === "DEMO"),
         canTransfer: activeOrder && canMutate,
@@ -1319,13 +1368,22 @@ const RETURN_ACTION: Record<StaReturnInput["resolution"], TransitionAction> = {
  * de retorno no puede ser anterior a la de envío. Con "Garantía aprobada" o
  * "Falla de usuario" la orden pasa a LISTO_ENTREGA_GARANTIA (criterio 2), y
  * la resolución y la fecha quedan en el detalle y el historial (criterio 3).
- * El monto de gestión por falla de usuario se cobra en la liquidación (Sprint 3).
+ * Con "Falla de usuario" se guarda la gestión que cobra ese STA como la gestión
+ * de la orden (ver `staManagement`).
  */
 export async function registerStaReturn(
   user: SessionUser,
   orderId: string,
-  input: StaReturnInput,
+  input: StaReturnInput | StaUserFaultInput,
 ): Promise<ActionResult<{ status: OrderStatus }>> {
+  const managementCents =
+    "managementFee" in input ? input.managementFee : undefined;
+  if (input.resolution === "USER_FAULT" && managementCents === undefined) {
+    return fail(STA_MANAGEMENT_REQUIRED, {
+      managementFee: STA_MANAGEMENT_REQUIRED,
+    });
+  }
+
   const order = await orderRepository.findOrderForShipment(orderId);
   if (!order) return fail(ORDER_NOT_FOUND);
   const denied = checkOrderAdminMutation(user, order.branchId);
@@ -1346,6 +1404,12 @@ export async function registerStaReturn(
   );
   if (!transition.ok) return fail(RETURN_NOT_AT_STA);
 
+  const management =
+    input.resolution === "USER_FAULT" && managementCents !== undefined
+      ? await staManagement(order, managementCents)
+      : null;
+  const returned = `${STA_RESOLUTION_LABELS[input.resolution]}. Retorno el ${formatPlainDate(input.returnedAt)}.`;
+
   const saved = await orderRepository.registerStaReturn({
     orderId,
     actorId: user.id,
@@ -1353,7 +1417,92 @@ export async function registerStaReturn(
     resolution: input.resolution,
     returnedAt: plainDateToDbDate(input.returnedAt),
     toStatus: transition.to,
-    detail: `${STA_RESOLUTION_LABELS[input.resolution]}. Retorno el ${formatPlainDate(input.returnedAt)}.`,
+    detail: management ? `${returned} ${management.summary}` : returned,
+    management: management?.fee ?? null,
+  });
+  if (!saved) return fail(ORDER_CHANGED);
+  return ok({ status: transition.to });
+}
+
+/**
+ * Gestión de garantía que cobra el STA (no todos tienen la misma tarifa): se
+ * guarda como la gestión propia de la orden. Si cambia la que tenía la orden
+ * (la propia o, si no tiene, la global), queda un ajuste de tarifa en el
+ * historial con el STA como motivo.
+ */
+async function staManagement(
+  order: {
+    staName: string | null;
+    managementFeeOverride: { toFixed(digits: number): string } | null;
+  },
+  cents: number,
+): Promise<{ fee: orderRepository.StaManagementFee; summary: string }> {
+  const currentCents =
+    order.managementFeeOverride !== null
+      ? decimalToCents(order.managementFeeOverride)
+      : (await getGlobalTariffs()).managementFeeCents;
+  const sta = order.staName ?? "la marca";
+  return {
+    fee: {
+      amount: centsToDecimalString(cents),
+      adjustedDetail:
+        cents === currentCents
+          ? null
+          : `Monto de gestión: de ${formatPEN(currentCents)} a ${formatPEN(cents)}. Motivo: tarifa de gestión de ${sta}.`,
+    },
+    summary: `Gestión de garantía: ${formatPEN(cents)}.`,
+  };
+}
+
+// ── Cotización externa de la marca (HU-28) ─────────────────────
+
+/** La cotización de la marca espera la respuesta del cliente. */
+function awaitsStaQuoteResponse(order: {
+  status: OrderStatus;
+  staQuoteResponse: QuoteResponse | null;
+}): boolean {
+  return (
+    order.status === "ESPERANDO_APROB_STA" &&
+    order.staQuoteResponse === "PENDING"
+  );
+}
+
+/**
+ * Registra la cotización externa de la marca (HU-28, criterio 1): el
+ * administrador de la sucursal de la orden o el ADMIN_GENERAL; DEMO nunca.
+ * Solo si la orden está en ENVIADO_A_STA y ya se registró el envío. Guarda la
+ * gestión que cobra ese STA (ver `staManagement`). La orden
+ * pasa a ESPERANDO_APROB_STA con la respuesta del cliente pendiente; el
+ * cliente la aprueba o la rechaza desde su consulta (services/tracking.ts).
+ */
+export async function registerStaExternalQuote(
+  user: SessionUser,
+  orderId: string,
+  input: StaExternalQuoteInput,
+): Promise<ActionResult<{ status: OrderStatus }>> {
+  const order = await orderRepository.findOrderForShipment(orderId);
+  if (!order) return fail(ORDER_NOT_FOUND);
+  const denied = checkOrderAdminMutation(user, order.branchId);
+  if (denied) return fail(denied);
+  if (order.status !== "ENVIADO_A_STA") return fail(RETURN_NOT_AT_STA);
+  if (!order.staSentAt) return fail(RETURN_BEFORE_SHIPMENT);
+
+  const transition = resolveTransition(
+    order.status,
+    "STA_EXTERNAL_QUOTE",
+    "ADMIN",
+  );
+  if (!transition.ok) return fail(RETURN_NOT_AT_STA);
+
+  const management = await staManagement(order, input.managementFee);
+  const saved = await orderRepository.registerStaExternalQuote({
+    orderId,
+    actorId: user.id,
+    expectedSentAt: order.staSentAt,
+    amount: centsToDecimalString(input.amount),
+    toStatus: transition.to,
+    detail: `${STA_RESOLUTION_LABELS.EXTERNAL_QUOTE}: reparación de la marca por ${formatPEN(input.amount)}. ${management.summary}`,
+    management: management.fee,
   });
   if (!saved) return fail(ORDER_CHANGED);
   return ok({ status: transition.to });
