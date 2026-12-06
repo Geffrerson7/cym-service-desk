@@ -6,6 +6,7 @@ import type {
   OrderEventType,
   OrderType,
   PhysicalCondition,
+  QuoteResponse,
   StaResolution,
   WarrantyCause,
 } from "@/generated/prisma/enums";
@@ -82,6 +83,13 @@ export function describeConditions(
     .join(", ");
 }
 
+/** Respuesta del cliente a la cotización (HU-26 y HU-27). */
+export const QUOTE_RESPONSE_LABELS: Record<QuoteResponse, string> = {
+  PENDING: "Esperando respuesta del cliente",
+  APPROVED: "Aprobada por el cliente",
+  REJECTED: "Rechazada por el cliente",
+};
+
 /** Título de cada entrada del historial de la orden. */
 export const ORDER_EVENT_LABELS: Record<OrderEventType, string> = {
   CREATED: "Orden registrada",
@@ -93,6 +101,7 @@ export const ORDER_EVENT_LABELS: Record<OrderEventType, string> = {
   STA_SENT: "Envío a la marca",
   STA_RESOLVED: "Respuesta de la marca",
   QUOTE_CREATED: "Cotización registrada",
+  QUOTE_UPDATED: "Cotización corregida",
   QUOTE_APPROVED: "Cotización aprobada",
   QUOTE_REJECTED: "Cotización rechazada",
   SETTLEMENT_RECORDED: "Liquidación registrada",

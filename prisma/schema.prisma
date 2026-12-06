@@ -133,6 +133,8 @@ enum OrderEventType {
   STA_SENT
   STA_RESOLVED
   QUOTE_CREATED
+  /// Corrección de la cotización pendiente antes de que el cliente responda.
+  QUOTE_UPDATED
   QUOTE_APPROVED
   QUOTE_REJECTED
   SETTLEMENT_RECORDED
@@ -502,6 +504,7 @@ model QuoteOption {
   isRecommended Boolean @default(false)
   /// Opción elegida por el cliente al aprobar.
   isSelected    Boolean @default(false)
+  sortOrder     Int     @default(0)
 
   item            QuoteItem        @relation(fields: [itemId], references: [id], onDelete: Cascade)
   settlementItems SettlementItem[]
