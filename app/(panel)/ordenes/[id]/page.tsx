@@ -28,6 +28,7 @@ import {
   listTransferDestinations,
   type OrderDetail,
 } from "@/services/orders";
+import { getOrderQuote } from "@/services/quotes";
 
 import { backToListHref } from "../list-query";
 import { AssignTechnicianButton } from "./assign-technician-button";
@@ -38,6 +39,7 @@ import { EditOrderButton } from "./edit-order-button";
 import { NoteForm } from "./note-form";
 import { OrderHistory } from "./order-history";
 import { PhotoGallery } from "./photo-gallery";
+import { QuotePanel } from "./quote-panel";
 import { RevertStatusButton } from "./revert-status-button";
 import { StaReturnButton } from "./sta-return-button";
 import { StaShipmentButton } from "./sta-shipment-button";
@@ -82,8 +84,8 @@ async function Detail({
   }
 
   const order = result.order;
-  const [technicians, equipmentTypes, transferDestinations] = await Promise.all(
-    [
+  const [technicians, equipmentTypes, transferDestinations, quote] =
+    await Promise.all([
       order.permissions.showAssign
         ? listAssignableTechnicians(user, order.id).then((list) => list ?? [])
         : [],
@@ -95,8 +97,8 @@ async function Detail({
             (list) => list ?? [],
           )
         : [],
-    ],
-  );
+      getOrderQuote(user, order.id),
+    ]);
 
   return (
     <div className="flex flex-col gap-6">
@@ -208,6 +210,14 @@ async function Detail({
               />
             ) : null}
           </Panel>
+
+          {quote ? (
+            <QuotePanel
+              orderId={order.id}
+              orderNumber={order.number}
+              data={quote}
+            />
+          ) : null}
 
           <Panel title="Accesorios y estado físico">
             <dl className="flex flex-col gap-4">

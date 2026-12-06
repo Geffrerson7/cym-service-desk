@@ -123,12 +123,44 @@ export function KeyIcon({ className }: IconProps) {
   );
 }
 
+/** Quitar una línea o una opción (papelera) */
+export function TrashIcon({ className }: IconProps) {
+  return (
+    <svg className={className} {...svgProps}>
+      <path d="M4 7h16" />
+      <path d="M10 11v6M14 11v6" />
+      <path d="M6 7l1 13h10l1-13" />
+      <path d="M9 7V4h6v3" />
+    </svg>
+  );
+}
+
+/** Agregar */
+export function PlusIcon({ className }: IconProps) {
+  return (
+    <svg className={className} {...svgProps}>
+      <path d="M12 5v14M5 12h14" />
+    </svg>
+  );
+}
+
+/** Cotización (hoja con monto) */
+export function ReceiptIcon({ className }: IconProps) {
+  return (
+    <svg className={className} {...svgProps}>
+      <path d="M6 3h12v18l-3-2-3 2-3-2-3 2Z" />
+      <path d="M9 8h6M9 12h6M9 16h3" />
+    </svg>
+  );
+}
+
 export const ACTION_ICONS = {
   edit: PencilIcon,
   deactivate: BanIcon,
   reactivate: RestoreIcon,
   "change-branch": SwapIcon,
   "reset-password": KeyIcon,
+  remove: TrashIcon,
 } as const;
 
 export type ActionIconName = keyof typeof ACTION_ICONS;

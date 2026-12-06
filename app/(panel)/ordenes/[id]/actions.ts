@@ -6,6 +6,7 @@ import {
   type ActionResult,
   fail,
   failFromZod,
+  INVALID_FORM,
   SESSION_EXPIRED,
   UNEXPECTED_ERROR,
 } from "@/lib/action-result";
@@ -20,6 +21,8 @@ import {
   staShipmentSchema,
   warrantyPurchaseSchema,
 } from "@/lib/schemas/order";
+import { quoteSchema } from "@/lib/schemas/quote";
+import { fieldErrorsByPathFromZod } from "@/lib/validation";
 import { getCurrentUser } from "@/services/auth";
 import {
   addOrderNote,
@@ -32,6 +35,7 @@ import {
   revertOrderStatus,
   transferOrder,
 } from "@/services/orders";
+import { saveQuote } from "@/services/quotes";
 
 /** Asigna o cambia el técnico de la orden (HU-10). */
 export async function assignTechnicianAction(
@@ -312,4 +316,45 @@ export async function transferOrderAction(
     );
     return fail(UNEXPECTED_ERROR);
   }
+}
+
+/** Lee la cotización que el formulario envía como JSON en el campo "quote". */
+function readQuote(formData: FormData): unknown {
+  try {
+    return JSON.parse(text(formData, "quote"));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Registra la cotización o corrige la pendiente (HU-26). Solo el
+ * ADMIN_SUCURSAL de la sucursal de la orden o el ADMIN_GENERAL; los montos y
+ * el total se recalculan en el servidor.
+ */
+export async function saveQuoteAction(
+  orderId: string,
+  _previous: ActionResult<null> | null,
+  formData: FormData,
+): Promise<ActionResult<null>> {
+  const user = await getCurrentUser();
+  if (!user) return fail(SESSION_EXPIRED);
+
+  const parsed = quoteSchema.safeParse(readQuote(formData));
+  if (!parsed.success) {
+    return fail(INVALID_FORM, fieldErrorsByPathFromZod(parsed.error));
+  }
+
+  try {
+    const result = await saveQuote(user, orderId, parsed.data);
+    if (!result.ok) return result;
+  } catch (error) {
+    console.error(
+      `[saveQuoteAction] error inesperado (usuario ${user.id}):`,
+      error instanceof Error ? error.name : "desconocido",
+    );
+    return fail(UNEXPECTED_ERROR);
+  }
+  refresh();
+  return { ok: true, data: null };
 }
