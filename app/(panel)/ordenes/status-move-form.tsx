@@ -16,13 +16,15 @@ import { orderStatusChangeSchema } from "@/lib/schemas/order";
 import type { BoardMove } from "@/services/orders";
 
 import { changeOrderStatusAction } from "./actions";
+import { FinishWorkForm } from "./finish-work-form";
 
 /**
  * Confirmación de un cambio de estado: tablero del técnico (HU-14) y
  * clasificación de la garantía desde el detalle (HU-17). Si hay varias
  * opciones (por ejemplo, "Mal uso" y "Problema de software" van a la misma
  * columna), pide elegir una. Si la opción exige texto, sin texto no se puede
- * confirmar.
+ * confirmar. "Trabajo terminado" abre su propio formulario con la liquidación
+ * (HU-31).
  */
 export function StatusMoveForm({
   order: card,
@@ -30,6 +32,7 @@ export function StatusMoveForm({
   target,
   legend,
   onDone,
+  onWideChange,
 }: {
   /** La orden tal como la vio la persona (su estado es el esperado). */
   order: { id: string; number: string; status: OrderStatus };
@@ -39,6 +42,8 @@ export function StatusMoveForm({
   /** Pregunta sobre las opciones; por defecto se deduce del destino. */
   legend?: string;
   onDone: () => void;
+  /** "Trabajo terminado" en un servicio directo pide un modal más ancho. */
+  onWideChange?: (wide: boolean) => void;
 }) {
   const toast = useToast();
   const [action, setAction] = useState(
@@ -67,6 +72,16 @@ export function StatusMoveForm({
     state && !state.ok ? state.fieldErrors : undefined,
   );
   const detailError = errorFor("detail");
+
+  if (selected?.action === "FINISH_WORK") {
+    return (
+      <FinishWorkForm
+        order={card}
+        onDone={onDone}
+        onModeChange={(mode) => onWideChange?.(mode === "DIRECT")}
+      />
+    );
+  }
 
   return (
     <form action={formAction} className="flex flex-col gap-4" noValidate>

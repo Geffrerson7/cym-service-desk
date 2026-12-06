@@ -123,3 +123,29 @@ export function revertCleanup(target: OrderStatus): {
       return { data: {}, effect: null };
   }
 }
+
+export const SETTLEMENT_REVERT_EFFECT =
+  "Se borra la liquidación registrada (lo ejecutado o el trabajo de descarte), si la hay.";
+
+/**
+ * Deshacer el paso a LISTO_PARA_ENTREGA borra la liquidación (HU-31): lo
+ * ejecutado o el trabajo de descarte se registran de nuevo al repetir el paso.
+ */
+export function clearsSettlement(from: OrderStatus): boolean {
+  return from === "LISTO_PARA_ENTREGA";
+}
+
+/** Efecto completo de deshacer, para el modal y el historial. */
+export function revertEffect(
+  from: OrderStatus,
+  target: OrderStatus,
+): string | null {
+  return (
+    [
+      revertCleanup(target).effect,
+      clearsSettlement(from) ? SETTLEMENT_REVERT_EFFECT : null,
+    ]
+      .filter(Boolean)
+      .join(" ") || null
+  );
+}

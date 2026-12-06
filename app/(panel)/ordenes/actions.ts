@@ -6,10 +6,13 @@ import {
   type ActionResult,
   fail,
   failFromZod,
+  INVALID_FORM,
   SESSION_EXPIRED,
   UNEXPECTED_ERROR,
 } from "@/lib/action-result";
 import { customerLookupSchema } from "@/lib/schemas/customer";
+import { finishWorkSchema } from "@/lib/schemas/settlement";
+import { fieldErrorsByPathFromZod } from "@/lib/validation";
 import {
   orderCreateSchema,
   orderReentrySchema,
@@ -26,6 +29,11 @@ import {
   type ReentryCandidate,
   searchReentryCandidates,
 } from "@/services/orders";
+import {
+  type FinishWorkForm,
+  finishWork,
+  getFinishWorkForm,
+} from "@/services/work-settlement";
 
 function logUnexpected(action: string, userId: string, error: unknown) {
   // Sin datos personales: ni DNI/RUC, ni teléfonos, ni correos.
@@ -210,6 +218,55 @@ export async function changeOrderStatusAction(
     if (!result.ok) return result;
   } catch (error) {
     logUnexpected("changeOrderStatusAction", user.id, error);
+    return fail(UNEXPECTED_ERROR);
+  }
+  refresh();
+  return { ok: true, data: null };
+}
+
+/** Datos del formulario "Trabajo terminado" (HU-31) para el tablero. */
+export async function getFinishWorkFormAction(
+  orderId: string,
+): Promise<ActionResult<FinishWorkForm>> {
+  const user = await getCurrentUser();
+  if (!user) return fail(SESSION_EXPIRED);
+  try {
+    return await getFinishWorkForm(user, orderId);
+  } catch (error) {
+    logUnexpected("getFinishWorkFormAction", user.id, error);
+    return fail(UNEXPECTED_ERROR);
+  }
+}
+
+/**
+ * "Trabajo terminado" con la liquidación (HU-31). Las líneas llegan como JSON
+ * en el campo "settlement"; los precios de la cotización aprobada se toman
+ * siempre de la base, nunca del navegador.
+ */
+export async function finishWorkAction(
+  orderId: string,
+  _previous: ActionResult<null> | null,
+  formData: FormData,
+): Promise<ActionResult<null>> {
+  const user = await getCurrentUser();
+  if (!user) return fail(SESSION_EXPIRED);
+
+  let raw: unknown = null;
+  try {
+    raw = JSON.parse(text(formData, "settlement"));
+  } catch {
+    raw = null;
+  }
+  const parsed = finishWorkSchema.safeParse(raw);
+  if (!parsed.success) {
+    return fail(INVALID_FORM, fieldErrorsByPathFromZod(parsed.error));
+  }
+
+  try {
+    const result = await finishWork(user, orderId, parsed.data);
+    if (!result.ok) return result;
+  } catch (error) {
+    logUnexpected("finishWorkAction", user.id, error);
     return fail(UNEXPECTED_ERROR);
   }
   refresh();

@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { previousStatus, revertCleanup } from "@/services/status-revert";
+import {
+  clearsSettlement,
+  previousStatus,
+  revertCleanup,
+  revertEffect,
+  SETTLEMENT_REVERT_EFFECT,
+} from "@/services/status-revert";
 
 describe("previousStatus (deshacer el último cambio de estado)", () => {
   it("vuelve al estado inmediatamente anterior", () => {
@@ -110,5 +116,22 @@ describe("revertCleanup", () => {
       staQuoteRespondedAt: null,
     });
     expect(revertCleanup("EN_DIAGNOSTICO")).toEqual({ data: {}, effect: null });
+  });
+});
+
+describe("deshacer el paso a Listo para entrega (HU-31)", () => {
+  it("borra la liquidación y lo dice en el efecto", () => {
+    expect(clearsSettlement("LISTO_PARA_ENTREGA")).toBe(true);
+    expect(revertEffect("LISTO_PARA_ENTREGA", "EN_REPARACION")).toBe(
+      SETTLEMENT_REVERT_EFFECT,
+    );
+  });
+
+  it("desde otros estados no toca la liquidación", () => {
+    expect(clearsSettlement("EN_DIAGNOSTICO")).toBe(false);
+    expect(revertEffect("EN_DIAGNOSTICO", "INGRESADO")).toBe(
+      "Se quita el técnico asignado.",
+    );
+    expect(revertEffect("EN_REPARACION", "EN_DIAGNOSTICO")).toBeNull();
   });
 });

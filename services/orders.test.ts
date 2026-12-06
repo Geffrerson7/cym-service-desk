@@ -8,6 +8,7 @@ import {
 } from "@/lib/schemas/order";
 import type { SessionUser } from "@/services/auth";
 import { DEMO_READ_ONLY, FORBIDDEN } from "@/services/authorization";
+import { SETTLEMENT_REVERT_EFFECT } from "@/services/status-revert";
 
 const orderRepo = vi.hoisted(() => ({
   createServiceOrder: vi.fn(),
@@ -1046,7 +1047,7 @@ describe("changeOrderStatus (HU-14 y clasificación de garantía de la HU-17)", 
     );
   });
 
-  it("trabajo terminado exige el trabajo realizado (criterios 2 y 3)", async () => {
+  it("trabajo terminado tiene su propio flujo con la liquidación (HU-31): aquí se rechaza", async () => {
     orderRepo.findOrderForUpdate.mockResolvedValue({
       ...assigned,
       status: "EN_REPARACION",
@@ -1055,19 +1056,10 @@ describe("changeOrderStatus (HU-14 y clasificación de garantía de la HU-17)", 
       changeOrderStatus(
         technician,
         "o1",
-        change("FINISH_WORK", null, "EN_REPARACION"),
-      ),
-    ).resolves.toMatchObject({
-      ok: false,
-      error: "Escribe el trabajo realizado.",
-    });
-    await expect(
-      changeOrderStatus(
-        technician,
-        "o1",
         change("FINISH_WORK", "Cambio de teclado.", "EN_REPARACION"),
       ),
-    ).resolves.toEqual({ ok: true, data: { status: "LISTO_PARA_ENTREGA" } });
+    ).resolves.toEqual({ ok: false, error: INVALID_TRANSITION });
+    expect(orderRepo.changeOrderStatus).not.toHaveBeenCalled();
   });
 
   it("rechaza cambios que no están en el cuadro (criterio 4)", async () => {
@@ -1883,9 +1875,36 @@ describe("revertOrderStatus (deshacer el último cambio, solo ADMIN_GENERAL)", (
       fromStatus: "EN_DIAGNOSTICO",
       toStatus: "INGRESADO",
       cleanup: { technicianId: null },
+      clearSettlement: false,
       detail:
         "Motivo: Se asignó al técnico equivocado.\nSe quita el técnico asignado.",
     });
+  });
+
+  it("al deshacer el paso a Listo para entrega borra la liquidación (HU-31)", async () => {
+    orderRepo.findOrderForUpdate.mockResolvedValue({
+      ...storedOrder,
+      status: "LISTO_PARA_ENTREGA",
+    });
+    orderRepo.listStatusEvents.mockResolvedValue([
+      { type: "CREATED", toStatus: "INGRESADO" },
+      { type: "STATUS_CHANGED", toStatus: "EN_DIAGNOSTICO" },
+      { type: "STATUS_CHANGED", toStatus: "EN_REPARACION" },
+      { type: "STATUS_CHANGED", toStatus: "LISTO_PARA_ENTREGA" },
+    ]);
+    await expect(
+      revertOrderStatus(general, "o1", {
+        expectedStatus: "LISTO_PARA_ENTREGA",
+        reason: "Faltó registrar un repuesto.",
+      }),
+    ).resolves.toEqual({ ok: true, data: { status: "EN_REPARACION" } });
+    expect(orderRepo.revertOrderStatus).toHaveBeenCalledWith(
+      expect.objectContaining({
+        toStatus: "EN_REPARACION",
+        clearSettlement: true,
+        detail: `Motivo: Faltó registrar un repuesto.\n${SETTLEMENT_REVERT_EFFECT}`,
+      }),
+    );
   });
 
   it("solo el ADMIN_GENERAL; DEMO, administrador de sucursal y técnico no", async () => {

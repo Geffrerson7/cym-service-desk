@@ -21,6 +21,22 @@ export function parseMoneyToCents(value: string): number | null {
   return Number.isSafeInteger(total) ? total : null;
 }
 
+/**
+ * Limpia lo que se escribe en un campo de precio: solo dígitos y un punto
+ * decimal con hasta 2 decimales ("S/ 12,5x" → "12.5"). La coma cuenta como
+ * punto decimal. El esquema Zod vuelve a validar el monto en el servidor.
+ */
+export function sanitizeMoneyInput(value: string): string {
+  const cleaned = value.replace(/,/g, ".").replace(/[^\d.]/g, "");
+  const dot = cleaned.indexOf(".");
+  if (dot === -1) return cleaned;
+  const decimals = cleaned
+    .slice(dot + 1)
+    .replace(/\./g, "")
+    .slice(0, 2);
+  return `${cleaned.slice(0, dot)}.${decimals}`;
+}
+
 /** Texto para una columna Decimal(10, 2): 123450 → "1234.50". */
 export function centsToDecimalString(cents: number): string {
   assertCents(cents);
