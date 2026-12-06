@@ -3,6 +3,7 @@ import { type ReactNode, Suspense } from "react";
 
 import { Avatar } from "@/components/panel/avatar";
 import { NoAccess } from "@/components/panel/no-access";
+import { AVATAR_HINT } from "@/lib/image-validation";
 import { ROLE_LABELS } from "@/lib/roles";
 import { requireUser } from "@/services/auth";
 import { canViewGlobalSettings } from "@/services/authorization";
@@ -44,11 +45,14 @@ async function Account() {
       <Card title="Foto de perfil">
         <div className="flex flex-wrap items-center gap-4">
           <Avatar name={user.name} url={user.avatarUrl} size="lg" />
-          <ChangePhotoButton
-            name={user.name}
-            avatarUrl={user.avatarUrl}
-            disabled={readOnly}
-          />
+          <div className="flex flex-col items-start gap-2">
+            <ChangePhotoButton
+              name={user.name}
+              avatarUrl={user.avatarUrl}
+              disabled={readOnly}
+            />
+            <p className="text-sm text-fg-muted">{AVATAR_HINT}</p>
+          </div>
         </div>
       </Card>
 

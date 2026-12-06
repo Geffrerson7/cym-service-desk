@@ -6,7 +6,11 @@ import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
 import type { ActionResult } from "@/lib/action-result";
-import { AVATAR_ACCEPT, AVATAR_MAX_BYTES } from "@/lib/image-validation";
+import {
+  AVATAR_ACCEPT,
+  AVATAR_HINT,
+  AVATAR_MAX_BYTES,
+} from "@/lib/image-validation";
 
 import { Avatar } from "./avatar";
 
@@ -107,10 +111,7 @@ export function AvatarEditor({
     <div className="flex flex-col gap-4">
       <div className="flex items-center gap-4">
         <Avatar name={name} url={preview ?? avatarUrl} size="lg" />
-        <p className="text-sm text-fg-muted">
-          JPG, PNG o WebP de hasta 2 MB. Se recorta en círculo, centrada en el
-          rostro.
-        </p>
+        <p className="text-sm text-fg-muted">{AVATAR_HINT}</p>
       </div>
 
       <form action={saveAction} className="flex flex-col gap-3">
