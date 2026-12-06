@@ -84,6 +84,28 @@
 
   /* Dibujo del logo "Señal" (usar con pathLength=1 y motion-safe:) */
   --animate-logo-draw: logo-draw 1.1s cubic-bezier(0.6, 0.05, 0.25, 1) forwards;
+  /*
+   * Pulso de corriente por una pista del fondo de la vitrina
+   * (components/brand/circuit-backdrop.tsx). Duración y retraso por pista.
+   */
+  --animate-circuit-pulse: circuit-pulse 6s linear infinite;
+
+  @keyframes circuit-pulse {
+    0% {
+      stroke-dashoffset: 1;
+      opacity: 0;
+    }
+    10% {
+      opacity: 1;
+    }
+    85% {
+      opacity: 1;
+    }
+    100% {
+      stroke-dashoffset: 0;
+      opacity: 0;
+    }
+  }
 
   @keyframes logo-draw {
     to {
