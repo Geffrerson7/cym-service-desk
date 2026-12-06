@@ -7,7 +7,7 @@
 import type { QuoteItemType, QuoteResponse } from "@/generated/prisma/enums";
 import { type ActionResult, fail, ok } from "@/lib/action-result";
 import { centsToDecimalString, decimalToCents, formatPEN } from "@/lib/money";
-import { quoteTotalCents } from "@/lib/quote";
+import { quoteTotalCents, quoteTotalWithChoices } from "@/lib/quote";
 import type { QuoteFormValues, QuoteInput } from "@/lib/schemas/quote";
 import * as quoteRepository from "@/repositories/quote-repository";
 import type { SessionUser } from "@/services/auth";
@@ -46,6 +46,8 @@ export type QuoteView = {
   }[];
   /** Con la opción recomendada de cada repuesto (HU-26, criterio 3). */
   totalCents: number;
+  /** Con las opciones que eligió el cliente; null si no la aprobó (HU-27). */
+  approvedTotalCents: number | null;
 };
 
 export type OrderQuote = {
@@ -63,11 +65,11 @@ export type OrderQuote = {
 type OrderForQuote = NonNullable<
   Awaited<ReturnType<typeof quoteRepository.findOrderForQuote>>
 >;
-type StoredQuote = NonNullable<
+export type StoredQuote = NonNullable<
   Awaited<ReturnType<typeof quoteRepository.findLatestQuote>>
 >;
 
-function toView(quote: StoredQuote): QuoteView {
+export function toQuoteView(quote: StoredQuote): QuoteView {
   const items = quote.items.map((item) => ({
     id: item.id,
     type: item.type,
@@ -88,6 +90,19 @@ function toView(quote: StoredQuote): QuoteView {
     partsOnly: quote.partsOnly,
     items,
     totalCents: quoteTotalCents(items),
+    approvedTotalCents:
+      quote.response === "APPROVED"
+        ? quoteTotalWithChoices(
+            items,
+            new Set(
+              items.flatMap((item) =>
+                item.options
+                  .filter((option) => option.isSelected)
+                  .map((option) => option.id),
+              ),
+            ),
+          )
+        : null,
   };
 }
 
@@ -143,7 +158,7 @@ export async function getOrderQuote(
   const waiting = order.status === "ESPERANDO_APROBACION";
   if (!stored && !waiting) return null;
 
-  const quote = stored ? toView(stored) : null;
+  const quote = stored ? toQuoteView(stored) : null;
   const canEdit = checkQuoteMutation(user, order) === null;
   const editorAllowed = waiting && (canEdit || user.role === "DEMO");
   return {

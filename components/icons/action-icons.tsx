@@ -154,6 +154,24 @@ export function ReceiptIcon({ className }: IconProps) {
   );
 }
 
+/** Aprobar (check) */
+export function CheckIcon({ className }: IconProps) {
+  return (
+    <svg className={className} {...svgProps}>
+      <path d="m5 12.5 4.5 4.5L19 7.5" />
+    </svg>
+  );
+}
+
+/** Rechazar (equis) */
+export function XIcon({ className }: IconProps) {
+  return (
+    <svg className={className} {...svgProps}>
+      <path d="M6 6l12 12M18 6 6 18" />
+    </svg>
+  );
+}
+
 /** Enviar por WhatsApp (trazo "brand-whatsapp" de Tabler Icons, licencia MIT) */
 export function ChatIcon({ className }: IconProps) {
   return (

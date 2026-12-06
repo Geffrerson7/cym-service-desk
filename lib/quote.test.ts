@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { linePriceCents, quoteTotalCents } from "@/lib/quote";
+import {
+  linePriceCents,
+  quoteTotalCents,
+  quoteTotalWithChoices,
+} from "@/lib/quote";
 
 describe("quoteTotalCents (HU-26, criterio 3)", () => {
   it("suma los servicios y la opción recomendada de cada repuesto", () => {
@@ -34,5 +38,25 @@ describe("quoteTotalCents (HU-26, criterio 3)", () => {
         { priceCents: 200, isRecommended: false },
       ]),
     ).toThrow(RangeError);
+  });
+});
+
+describe("quoteTotalWithChoices (HU-27, criterio 2)", () => {
+  const items = [
+    { options: [{ id: "s", priceCents: 8000, isRecommended: true }] },
+    {
+      options: [
+        { id: "a", priceCents: 25000, isRecommended: true },
+        { id: "b", priceCents: 12050, isRecommended: false },
+      ],
+    },
+  ];
+
+  it("usa la opción elegida en cada repuesto", () => {
+    expect(quoteTotalWithChoices(items, new Set(["b"]))).toBe(20050);
+  });
+
+  it("sin elección cuenta la recomendada", () => {
+    expect(quoteTotalWithChoices(items, new Set())).toBe(33000);
   });
 });

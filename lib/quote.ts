@@ -27,3 +27,25 @@ export function quoteTotalCents(
 ): number {
   return items.reduce((total, item) => total + linePriceCents(item.options), 0);
 }
+
+type ChoosableOption = PricedOption & { id: string };
+
+/**
+ * Total con las opciones que eligió el cliente (HU-27, criterio 2). En cada
+ * repuesto con varias opciones cuenta la elegida; si aún no eligió, la
+ * recomendada. Los servicios y las líneas de una sola opción no cambian.
+ */
+export function quoteTotalWithChoices(
+  items: readonly { options: readonly ChoosableOption[] }[],
+  chosenOptionIds: ReadonlySet<string>,
+): number {
+  return items.reduce((total, item) => {
+    const chosen =
+      item.options.length > 1
+        ? item.options.find((option) => chosenOptionIds.has(option.id))
+        : undefined;
+    if (!chosen) return total + linePriceCents(item.options);
+    assertCents(chosen.priceCents);
+    return total + chosen.priceCents;
+  }, 0);
+}

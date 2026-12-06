@@ -6,6 +6,7 @@ import {
   OPTION_DESCRIPTION_REQUIRED,
   QUOTE_WITHOUT_ITEMS,
   type QuoteFormValues,
+  quoteResponseSchema,
   quoteSchema,
   RECOMMENDED_REQUIRED,
 } from "@/lib/schemas/quote";
@@ -163,6 +164,25 @@ describe("quoteSchema (HU-26)", () => {
       quoteSchema.safeParse({
         items: [{ type: "DISCOUNT", description: "x", price: "1" }],
       }).success,
+    ).toBe(false);
+  });
+});
+
+describe("quoteResponseSchema (HU-27)", () => {
+  it("acepta aprobar con opciones y rechazar sin ellas", () => {
+    expect(
+      quoteResponseSchema.parse({ decision: "APPROVE", selections: ["op3"] }),
+    ).toEqual({ decision: "APPROVE", selections: ["op3"] });
+    expect(
+      quoteResponseSchema.safeParse({ decision: "REJECT", selections: [] })
+        .success,
+    ).toBe(true);
+  });
+
+  it("rechaza otra decisión", () => {
+    expect(
+      quoteResponseSchema.safeParse({ decision: "MAYBE", selections: [] })
+        .success,
     ).toBe(false);
   });
 });
