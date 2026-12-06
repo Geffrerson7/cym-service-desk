@@ -139,13 +139,14 @@ function QuoteDetail({ quote }: { quote: QuoteView }) {
       </ol>
       <div className="flex items-baseline justify-between gap-4 border-t border-line pt-4">
         <p className="text-sm text-fg-muted">
-          Total
-          {quote.items.some((item) => item.options.length > 1)
-            ? " (con las opciones recomendadas)"
-            : ""}
+          {quote.approvedTotalCents !== null
+            ? "Total aprobado (con las opciones elegidas)"
+            : quote.items.some((item) => item.options.length > 1)
+              ? "Total (con las opciones recomendadas)"
+              : "Total"}
         </p>
         <p className="font-mono text-xl font-semibold text-fg">
-          {formatPEN(quote.totalCents)}
+          {formatPEN(quote.approvedTotalCents ?? quote.totalCents)}
         </p>
       </div>
       <p className="text-sm text-fg-muted">
