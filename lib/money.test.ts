@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import {
   centsToDecimalString,
+  decimalToCents,
   formatPEN,
+  MAX_DECIMAL_CENTS,
   parseMoneyToCents,
 } from "@/lib/money";
 
@@ -33,6 +35,21 @@ describe("centsToDecimalString", () => {
     expect(centsToDecimalString(123450)).toBe("1234.50");
     expect(centsToDecimalString(5)).toBe("0.05");
     expect(centsToDecimalString(0)).toBe("0.00");
+  });
+});
+
+describe("decimalToCents", () => {
+  /** Imita Prisma.Decimal, que solo expone toFixed para esta conversión. */
+  const decimal = (text: string) => ({ toFixed: () => text });
+
+  it("convierte una columna Decimal(10, 2) a céntimos", () => {
+    expect(decimalToCents(decimal("35.50"))).toBe(3550);
+    expect(decimalToCents(decimal("0.00"))).toBe(0);
+    expect(decimalToCents(decimal("99999999.99"))).toBe(MAX_DECIMAL_CENTS);
+  });
+
+  it("lanza un error con un valor negativo", () => {
+    expect(() => decimalToCents(decimal("-1.00"))).toThrow(RangeError);
   });
 });
 
