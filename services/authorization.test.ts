@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   canViewCustomers,
   canViewGlobalSettings,
+  checkCustomerMutation,
   checkGlobalSettingsMutation,
   DEMO_READ_ONLY,
   FORBIDDEN,
@@ -33,5 +34,14 @@ describe("sección de Clientes (HU-21, criterio 4)", () => {
     expect(canViewCustomers("ADMIN_SUCURSAL")).toBe(true);
     expect(canViewCustomers("DEMO")).toBe(true);
     expect(canViewCustomers("TECNICO")).toBe(false);
+  });
+});
+
+describe("editar el contacto de un cliente (HU-23)", () => {
+  it("lo hacen los administradores; demo es de solo lectura", () => {
+    expect(checkCustomerMutation("ADMIN_GENERAL")).toBeNull();
+    expect(checkCustomerMutation("ADMIN_SUCURSAL")).toBeNull();
+    expect(checkCustomerMutation("DEMO")).toBe(DEMO_READ_ONLY);
+    expect(checkCustomerMutation("TECNICO")).toBe(FORBIDDEN);
   });
 });

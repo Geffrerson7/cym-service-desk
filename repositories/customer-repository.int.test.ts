@@ -170,4 +170,32 @@ suite("customer-repository: búsqueda de clientes (Postgres)", async () => {
     expect(orders[0]?.branch.name).toBe(`Prueba ${prefix}`);
     expect(await repo.countCustomerOrders(ids.company)).toBe(0);
   });
+
+  it("actualiza solo el WhatsApp y el correo, y se ve en sus órdenes (HU-23)", async () => {
+    expect(
+      await repo.updateCustomerContact(ids.person, {
+        whatsapp: "911222333",
+        email: "nuevo@correo.pe",
+      }),
+    ).toBe(true);
+    const order = await prisma.serviceOrder.findFirst({
+      where: { customerId: ids.person },
+      select: {
+        customer: {
+          select: { whatsapp: true, email: true, documentNumber: true },
+        },
+      },
+    });
+    expect(order?.customer).toEqual({
+      whatsapp: "911222333",
+      email: "nuevo@correo.pe",
+      documentNumber: dni,
+    });
+    expect(
+      await repo.updateCustomerContact("no-existe", {
+        whatsapp: "911222333",
+        email: null,
+      }),
+    ).toBe(false);
+  });
 });
