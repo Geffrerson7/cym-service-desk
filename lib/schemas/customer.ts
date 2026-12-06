@@ -111,3 +111,14 @@ export const customerFiltersSchema = z.object({
 });
 
 export type CustomerFilters = z.infer<typeof customerFiltersSchema>;
+
+/**
+ * Edición del contacto del cliente (HU-23): solo WhatsApp (obligatorio) y
+ * correo (opcional). El documento y el nombre no se editan.
+ */
+export const customerContactSchema = z.object({
+  whatsapp: whatsappSchema,
+  email: optionalEmailSchema,
+});
+
+export type CustomerContactInput = z.infer<typeof customerContactSchema>;

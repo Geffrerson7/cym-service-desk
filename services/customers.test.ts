@@ -8,11 +8,18 @@ const customerRepo = vi.hoisted(() => ({
   findCustomerById: vi.fn(),
   countCustomerOrders: vi.fn(),
   listCustomerOrders: vi.fn(),
+  updateCustomerContact: vi.fn(),
 }));
 vi.mock("@/repositories/customer-repository", () => customerRepo);
 
-const { getCustomerDetail, listCustomerOrders, listCustomers } =
-  await import("@/services/customers");
+const {
+  CUSTOMER_NOT_FOUND,
+  getCustomerDetail,
+  listCustomerOrders,
+  listCustomers,
+  updateCustomerContact,
+} = await import("@/services/customers");
+const { DEMO_READ_ONLY, FORBIDDEN } = await import("@/services/authorization");
 
 const general: SessionUser = {
   id: "admin",
@@ -220,6 +227,49 @@ describe("listCustomerOrders (HU-22, criterios 1 a 3)", () => {
     expect(customerRepo.listCustomerOrders).toHaveBeenCalledWith("c1", {
       skip: 10,
       take: 10,
+    });
+  });
+});
+
+describe("updateCustomerContact (HU-23)", () => {
+  const contact = { whatsapp: "912345678", email: null };
+
+  it.each([general, branchAdmin])(
+    "$role actualiza el WhatsApp y el correo",
+    async (user) => {
+      customerRepo.updateCustomerContact.mockResolvedValue(true);
+      expect(await updateCustomerContact(user, "c1", contact)).toEqual({
+        ok: true,
+        data: null,
+      });
+      expect(customerRepo.updateCustomerContact).toHaveBeenCalledWith(
+        "c1",
+        contact,
+      );
+    },
+  );
+
+  it("la cuenta demo no puede editar y no se toca la base", async () => {
+    expect(await updateCustomerContact(demo, "c1", contact)).toEqual({
+      ok: false,
+      error: DEMO_READ_ONLY,
+    });
+    expect(customerRepo.updateCustomerContact).not.toHaveBeenCalled();
+  });
+
+  it("el técnico no puede editar", async () => {
+    expect(await updateCustomerContact(technicianUser, "c1", contact)).toEqual({
+      ok: false,
+      error: FORBIDDEN,
+    });
+    expect(customerRepo.updateCustomerContact).not.toHaveBeenCalled();
+  });
+
+  it("un cliente inexistente devuelve un error en español", async () => {
+    customerRepo.updateCustomerContact.mockResolvedValue(false);
+    expect(await updateCustomerContact(general, "x", contact)).toEqual({
+      ok: false,
+      error: CUSTOMER_NOT_FOUND,
     });
   });
 });

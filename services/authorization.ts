@@ -111,3 +111,13 @@ export function canViewCustomers(role: Role): boolean {
     role === "ADMIN_GENERAL" || role === "ADMIN_SUCURSAL" || role === "DEMO"
   );
 }
+
+/**
+ * Editar el contacto de un cliente (HU-23): cualquier administrador, porque el
+ * cliente es de toda la empresa. null si puede; si no, el mensaje de error.
+ */
+export function checkCustomerMutation(role: Role): string | null {
+  if (role === "DEMO") return DEMO_READ_ONLY;
+  if (role === "ADMIN_GENERAL" || role === "ADMIN_SUCURSAL") return null;
+  return FORBIDDEN;
+}
