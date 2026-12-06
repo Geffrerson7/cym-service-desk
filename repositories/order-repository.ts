@@ -337,6 +337,7 @@ export function findOrderForUpdate(id: string) {
       branchId: true,
       technicianId: true,
       technician: { select: { name: true } },
+      branch: { select: { name: true } },
     },
   });
 }
@@ -409,6 +410,59 @@ export function assignTechnician(data: {
       });
     }
     return true;
+  });
+}
+
+// ── Transferencia entre sucursales (HU-24) ─────────────────────
+
+export type TransferOutcome = "ok" | "changed" | "branch_inactive";
+
+/**
+ * Pasa la orden a la sucursal de destino y la deja sin técnico, solo si sigue
+ * en la sucursal, el estado y con el técnico que se leyeron. Conserva número,
+ * estado, token e historial. El historial se escribe en la misma transacción.
+ */
+export function transferOrder(data: {
+  orderId: string;
+  actorId: string;
+  expected: {
+    branchId: string;
+    status: OrderStatus;
+    technicianId: string | null;
+  };
+  toBranchId: string;
+  detail: string;
+}): Promise<TransferOutcome> {
+  return prisma.$transaction(async (tx) => {
+    // La sucursal de destino se vuelve a leer aquí por si la desactivaron.
+    const destination = await tx.branch.findFirst({
+      where: { id: data.toBranchId, isActive: true },
+      select: { id: true },
+    });
+    if (!destination) return "branch_inactive";
+
+    const { count } = await tx.serviceOrder.updateMany({
+      where: {
+        id: data.orderId,
+        branchId: data.expected.branchId,
+        status: data.expected.status,
+        technicianId: data.expected.technicianId,
+      },
+      data: { branchId: data.toBranchId, technicianId: null },
+    });
+    if (count === 0) return "changed";
+
+    await tx.orderEvent.create({
+      data: {
+        orderId: data.orderId,
+        type: "TRANSFERRED",
+        actorId: data.actorId,
+        fromBranchId: data.expected.branchId,
+        toBranchId: data.toBranchId,
+        detail: data.detail,
+      },
+    });
+    return "ok";
   });
 }
 

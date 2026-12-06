@@ -33,6 +33,7 @@ import type {
   OrderEditInput,
   OrderFilters,
   OrderStatusChangeInput,
+  OrderTransferInput,
   StaReturnInput,
   StaShipmentInput,
   WarrantyPurchaseInput,
@@ -350,6 +351,7 @@ export type OrderDetail = {
   status: OrderStatus;
   receivedAt: Date;
   branch: {
+    id: string;
     name: string;
     address: string;
     whatsapp: string;
@@ -456,6 +458,9 @@ export type OrderDetail = {
     /** Registrar la respuesta de la marca (HU-19): ya enviada a la marca. */
     showStaReturn: boolean;
     canStaReturn: boolean;
+    /** Transferir a otra sucursal (HU-24): orden no entregada ni cerrada. */
+    showTransfer: boolean;
+    canTransfer: boolean;
   };
 };
 
@@ -493,6 +498,7 @@ export async function getOrderDetail(
       status: order.status,
       receivedAt: order.receivedAt,
       branch: {
+        id: order.branchId,
         name: order.branch.name,
         address: order.branch.address,
         whatsapp: order.branch.whatsapp,
@@ -597,6 +603,9 @@ export async function getOrderDetail(
           staShipmentState(order) === "SENT" &&
           (canMutate || user.role === "DEMO"),
         canStaReturn: staShipmentState(order) === "SENT" && canMutate,
+        // HU-24: no en órdenes entregadas ni cerradas con nota de crédito.
+        showTransfer: activeOrder && (canMutate || user.role === "DEMO"),
+        canTransfer: activeOrder && canMutate,
       },
     },
   };
@@ -1395,4 +1404,95 @@ export async function revertOrderStatus(
   });
   if (!saved) return fail(ORDER_CHANGED);
   return ok({ status: target });
+}
+
+// ── Transferencia entre sucursales (HU-24) ─────────────────────
+
+export const TRANSFER_ON_FINISHED_ORDER =
+  "No se puede transferir una orden entregada o cerrada con nota de crédito.";
+export const TRANSFER_SAME_BRANCH = "Elige una sucursal distinta de la actual.";
+export const TRANSFER_BRANCH_INACTIVE = "Elige una sucursal activa.";
+
+export type TransferDestination = { id: string; name: string };
+
+/**
+ * Sucursales a las que se puede transferir la orden: activas y distintas de
+ * la actual (punto 16 de docs/prompt-1.md). null si el usuario no puede verlas.
+ */
+export async function listTransferDestinations(
+  user: SessionUser,
+  currentBranchId: string,
+): Promise<TransferDestination[] | null> {
+  if (user.role !== "DEMO" && checkOrderAdminMutation(user, currentBranchId)) {
+    return null;
+  }
+  const branches = await branchRepository.listBranchOptions();
+  return branches
+    .filter((branch) => branch.isActive && branch.id !== currentBranchId)
+    .map(({ id, name }) => ({ id, name }));
+}
+
+/**
+ * Transfiere la orden a otra sucursal (HU-24). La orden conserva número,
+ * estado, enlace de seguimiento e historial; queda sin técnico para que el
+ * administrador de destino asigne uno de su sucursal. `stillVisible` es false
+ * si quien la transfirió ya no puede ver la orden (administrador de origen).
+ */
+export async function transferOrder(
+  user: SessionUser,
+  orderId: string,
+  input: OrderTransferInput,
+): Promise<ActionResult<{ branchName: string; stillVisible: boolean }>> {
+  const order = await orderRepository.findOrderForUpdate(orderId);
+  if (!order) return fail(ORDER_NOT_FOUND);
+
+  const denied = checkOrderAdminMutation(user, order.branchId);
+  if (denied) return fail(denied);
+
+  if (!isActiveStatus(order.status)) return fail(TRANSFER_ON_FINISHED_ORDER);
+  if (input.toBranchId === order.branchId) {
+    return fail(TRANSFER_SAME_BRANCH, { toBranchId: TRANSFER_SAME_BRANCH });
+  }
+  const destination = await branchRepository.findBranchById(input.toBranchId);
+  if (!destination?.isActive) {
+    return fail(TRANSFER_BRANCH_INACTIVE, {
+      toBranchId: TRANSFER_BRANCH_INACTIVE,
+    });
+  }
+
+  const detail = [
+    `De ${order.branch.name} a ${destination.name}.`,
+    order.technician
+      ? `Se quitó la asignación de ${order.technician.name}.`
+      : null,
+    `Motivo: ${input.reason}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const outcome = await orderRepository.transferOrder({
+    orderId,
+    actorId: user.id,
+    expected: {
+      branchId: order.branchId,
+      status: order.status,
+      technicianId: order.technicianId,
+    },
+    toBranchId: destination.id,
+    detail,
+  });
+  if (outcome === "branch_inactive") {
+    return fail(TRANSFER_BRANCH_INACTIVE, {
+      toBranchId: TRANSFER_BRANCH_INACTIVE,
+    });
+  }
+  if (outcome === "changed") return fail(ORDER_CHANGED);
+
+  return ok({
+    branchName: destination.name,
+    stillVisible: canViewOrder(user, {
+      branchId: destination.id,
+      technicianId: null,
+    }),
+  });
 }

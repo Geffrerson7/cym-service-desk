@@ -25,6 +25,7 @@ import {
   getOrderDetail,
   getOrderEditOptions,
   listAssignableTechnicians,
+  listTransferDestinations,
   type OrderDetail,
 } from "@/services/orders";
 
@@ -41,6 +42,7 @@ import { RevertStatusButton } from "./revert-status-button";
 import { StaReturnButton } from "./sta-return-button";
 import { StaShipmentButton } from "./sta-shipment-button";
 import { WarrantyPurchaseButton } from "./warranty-purchase-button";
+import { TransferOrderButton } from "./transfer-order-button";
 
 export const metadata: Metadata = { title: "Detalle de la orden" };
 
@@ -80,14 +82,21 @@ async function Detail({
   }
 
   const order = result.order;
-  const [technicians, equipmentTypes] = await Promise.all([
-    order.permissions.showAssign
-      ? listAssignableTechnicians(user, order.id).then((list) => list ?? [])
-      : [],
-    order.permissions.showEdit
-      ? getOrderEditOptions(user, order.id).then((list) => list ?? [])
-      : [],
-  ]);
+  const [technicians, equipmentTypes, transferDestinations] = await Promise.all(
+    [
+      order.permissions.showAssign
+        ? listAssignableTechnicians(user, order.id).then((list) => list ?? [])
+        : [],
+      order.permissions.showEdit
+        ? getOrderEditOptions(user, order.id).then((list) => list ?? [])
+        : [],
+      order.permissions.showTransfer
+        ? listTransferDestinations(user, order.branch.id).then(
+            (list) => list ?? [],
+          )
+        : [],
+    ],
+  );
 
   return (
     <div className="flex flex-col gap-6">
@@ -111,6 +120,16 @@ async function Detail({
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          {order.permissions.showTransfer ? (
+            <TransferOrderButton
+              orderId={order.id}
+              orderNumber={order.number}
+              currentBranchName={order.branch.name}
+              technicianName={order.technician?.name ?? null}
+              destinations={transferDestinations}
+              disabled={!order.permissions.canTransfer}
+            />
+          ) : null}
           {order.revert ? (
             <RevertStatusButton
               orderId={order.id}
