@@ -4,6 +4,7 @@ import {
   describeAccessories,
   describeConditions,
   formatActiveOrders,
+  formatOrderCount,
 } from "./order-labels";
 
 describe("formatActiveOrders (HU-11)", () => {
@@ -11,6 +12,14 @@ describe("formatActiveOrders (HU-11)", () => {
     expect(formatActiveOrders(0)).toBe("Sin órdenes activas");
     expect(formatActiveOrders(1)).toBe("1 orden activa");
     expect(formatActiveOrders(4)).toBe("4 órdenes activas");
+  });
+});
+
+describe("formatOrderCount (HU-21)", () => {
+  it("usa singular, plural y el caso sin órdenes", () => {
+    expect(formatOrderCount(0)).toBe("Sin órdenes");
+    expect(formatOrderCount(1)).toBe("1 orden");
+    expect(formatOrderCount(5)).toBe("5 órdenes");
   });
 });
 
