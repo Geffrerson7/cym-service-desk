@@ -352,3 +352,13 @@ export const orderRevertSchema = z.object({
   }),
   reason: requiredText("Escribe el motivo del retroceso.", 300),
 });
+
+/** Transferir la orden a otra sucursal (HU-24): destino y motivo obligatorios. */
+export const orderTransferSchema = z.object({
+  toBranchId: z
+    .string({ error: "Elige la sucursal de destino." })
+    .min(1, { error: "Elige la sucursal de destino." }),
+  reason: requiredText("Escribe el motivo de la transferencia.", 300),
+});
+
+export type OrderTransferInput = z.infer<typeof orderTransferSchema>;

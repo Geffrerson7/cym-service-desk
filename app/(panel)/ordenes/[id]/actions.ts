@@ -15,6 +15,7 @@ import {
   orderEditSchema,
   orderNoteSchema,
   orderRevertSchema,
+  orderTransferSchema,
   staReturnSchema,
   staShipmentSchema,
   warrantyPurchaseSchema,
@@ -29,6 +30,7 @@ import {
   registerStaShipment,
   registerWarrantyPurchase,
   revertOrderStatus,
+  transferOrder,
 } from "@/services/orders";
 
 /** Asigna o cambia el técnico de la orden (HU-10). */
@@ -277,4 +279,37 @@ export async function revertOrderStatusAction(
   }
   refresh();
   return { ok: true, data: null };
+}
+
+/**
+ * Transfiere la orden a otra sucursal (HU-24). Si quien la transfirió ya no
+ * puede verla (administrador de origen), no se refresca el detalle: el
+ * navegador vuelve al listado.
+ */
+export async function transferOrderAction(
+  orderId: string,
+  _previous: ActionResult<{ branchName: string; stillVisible: boolean }> | null,
+  formData: FormData,
+): Promise<ActionResult<{ branchName: string; stillVisible: boolean }>> {
+  const user = await getCurrentUser();
+  if (!user) return fail(SESSION_EXPIRED);
+
+  const parsed = orderTransferSchema.safeParse({
+    toBranchId: text(formData, "toBranchId"),
+    reason: text(formData, "reason"),
+  });
+  if (!parsed.success) return failFromZod(parsed.error);
+
+  try {
+    const result = await transferOrder(user, orderId, parsed.data);
+    if (!result.ok) return result;
+    if (result.data.stillVisible) refresh();
+    return result;
+  } catch (error) {
+    console.error(
+      `[transferOrderAction] error inesperado (usuario ${user.id}):`,
+      error instanceof Error ? error.name : "desconocido",
+    );
+    return fail(UNEXPECTED_ERROR);
+  }
 }
