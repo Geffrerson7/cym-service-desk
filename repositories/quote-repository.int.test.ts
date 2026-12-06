@@ -239,4 +239,87 @@ suite("quote-repository: cotización de la orden (Postgres)", async () => {
     ).resolves.toBe("changed");
     expect(await prisma.quote.count({ where: { orderId: ids.order } })).toBe(2);
   });
+
+  it("la respuesta del cliente cambia el estado, marca la opción y deja el historial sin usuario (HU-27)", async () => {
+    await prisma.serviceOrder.update({
+      where: { id: ids.order },
+      data: { status: "ESPERANDO_APROBACION" },
+    });
+    const previous = await repo.findLatestQuote(ids.order);
+    await expect(
+      save({ expectedLatestQuoteId: previous?.id ?? null }),
+    ).resolves.toBe("ok");
+    const quote = await repo.findLatestQuote(ids.order);
+    if (!quote) throw new Error("Falta la cotización.");
+    const [service, part] = quote.items;
+    const generic = part?.options.find((o) => o.description === "Genérica");
+    const serviceOption = service?.options[0];
+    if (!generic || !serviceOption) throw new Error("Faltan opciones.");
+
+    const respond = () =>
+      repo.respondToQuote({
+        orderId: ids.order,
+        quoteId: quote.id,
+        fromStatus: "ESPERANDO_APROBACION",
+        toStatus: "EN_REPARACION",
+        response: "APPROVED",
+        selectedOptionIds: [serviceOption.id, generic.id],
+        detail: "Aprobada en prueba",
+        statusDetail: "El cliente aprobó la cotización desde la consulta.",
+      });
+
+    await expect(respond()).resolves.toBe("ok");
+    const order = await prisma.serviceOrder.findUnique({
+      where: { id: ids.order },
+      select: { status: true },
+    });
+    expect(order?.status).toBe("EN_REPARACION");
+    const answered = await repo.findLatestQuote(ids.order);
+    expect(answered?.response).toBe("APPROVED");
+    expect(answered?.respondedAt).not.toBeNull();
+    expect(
+      answered?.items.flatMap((item) =>
+        item.options.filter((o) => o.isSelected).map((o) => o.id),
+      ),
+    ).toEqual([serviceOption.id, generic.id]);
+    const events = await prisma.orderEvent.findMany({
+      where: {
+        orderId: ids.order,
+        type: { in: ["QUOTE_APPROVED", "STATUS_CHANGED"] },
+      },
+      select: { type: true, actorId: true, fromStatus: true, toStatus: true },
+    });
+    expect(events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ type: "QUOTE_APPROVED", actorId: null }),
+        {
+          type: "STATUS_CHANGED",
+          actorId: null,
+          fromStatus: "ESPERANDO_APROBACION",
+          toStatus: "EN_REPARACION",
+        },
+      ]),
+    );
+
+    // Ya no espera aprobación: no se escribe nada.
+    await expect(respond()).resolves.toBe("changed");
+
+    // Aunque la orden volviera a esperar, la cotización ya respondida no se
+    // vuelve a responder y el cambio de estado se deshace.
+    await prisma.serviceOrder.update({
+      where: { id: ids.order },
+      data: { status: "ESPERANDO_APROBACION" },
+    });
+    await expect(respond()).resolves.toBe("answered");
+    const after = await prisma.serviceOrder.findUnique({
+      where: { id: ids.order },
+      select: { status: true },
+    });
+    expect(after?.status).toBe("ESPERANDO_APROBACION");
+    expect(
+      await prisma.orderEvent.count({
+        where: { orderId: ids.order, type: "QUOTE_APPROVED" },
+      }),
+    ).toBe(1);
+  });
 });
