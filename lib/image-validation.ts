@@ -10,6 +10,10 @@ export const AVATAR_MAX_BYTES = 2 * 1024 * 1024;
 /** Tipos aceptados por el selector de archivos (solo ayuda al navegador). */
 export const AVATAR_ACCEPT = "image/jpeg,image/png,image/webp";
 
+/** Ayuda junto a la foto de perfil (la URL se recorta con gravity "face"). */
+export const AVATAR_HINT =
+  "JPG, PNG o WebP de hasta 2 MB. Se recorta en círculo, centrada en el rostro.";
+
 /** Fotos de evidencia del equipo recibido (HU-07, criterio 5). */
 export const EVIDENCE_MAX_BYTES = 5 * 1024 * 1024;
 export const EVIDENCE_MAX_PHOTOS = 5;
