@@ -7,15 +7,18 @@ import { type ReactNode, Suspense } from "react";
 import { OrderStatusBadge } from "@/components/order-status-badge";
 import { NoAccess } from "@/components/panel/no-access";
 import { Alert } from "@/components/ui/alert";
-import { buttonClassName } from "@/components/ui/button";
+import { ChatIcon } from "@/components/icons/action-icons";
+import { Button, buttonClassName } from "@/components/ui/button";
 import { CUSTOMER_NAME_LABELS } from "@/lib/customer-document";
 import { formatLimaDateTime, toLimaPlainDate } from "@/lib/dates";
 import {
   describeAccessories,
   describeConditions,
   ORDER_TYPE_LABELS,
+  QUOTE_RESPONSE_LABELS,
   STA_SHIPMENT_LABELS,
 } from "@/lib/order-labels";
+import { centsToDecimalString, formatPEN } from "@/lib/money";
 import { qrSvg } from "@/lib/qr";
 import { appOrigin } from "@/lib/request";
 import {
@@ -320,7 +323,15 @@ async function Detail({
           ) : null}
 
           {order.staShipment ? (
-            <StaShipmentPanel order={order} shipment={order.staShipment} />
+            <StaShipmentPanel
+              order={order}
+              shipment={order.staShipment}
+              whatsappHref={
+                order.permissions.showStaQuoteNotice
+                  ? await quoteWhatsappHref(order, true)
+                  : null
+              }
+            />
           ) : null}
 
           {order.deliveredAt ? (
@@ -372,8 +383,14 @@ async function Detail({
   );
 }
 
-/** Aviso de cotización lista por WhatsApp (sin montos ni documento). */
-async function quoteWhatsappHref(order: OrderDetail): Promise<string | null> {
+/**
+ * Aviso de cotización lista por WhatsApp (sin montos ni documento): la de la
+ * tienda (HU-26) o la de la marca (HU-28, `fromBrand`).
+ */
+async function quoteWhatsappHref(
+  order: OrderDetail,
+  fromBrand = false,
+): Promise<string | null> {
   if (!order.customer.whatsapp || !order.trackingPath) return null;
   const trackingUrl = `${appOrigin(await headers())}${order.trackingPath}`;
   return whatsappUrl(
@@ -385,6 +402,7 @@ async function quoteWhatsappHref(order: OrderDetail): Promise<string | null> {
       equipment: describeEquipmentForMessage(order.equipment),
       branchName: order.branch.name,
       trackingUrl,
+      fromBrand,
     }),
   );
 }
@@ -441,13 +459,19 @@ function BackLink({ href }: { href: string }) {
   );
 }
 
-/** Envío al servicio técnico autorizado de la marca (HU-18) y su respuesta (HU-19). */
+/**
+ * Envío al servicio técnico autorizado de la marca (HU-18), su respuesta
+ * (HU-19) y la cotización externa con la respuesta del cliente (HU-28).
+ */
 function StaShipmentPanel({
   order,
   shipment,
+  whatsappHref,
 }: {
   order: OrderDetail;
   shipment: NonNullable<OrderDetail["staShipment"]>;
+  /** Aviso de la cotización de la marca pendiente; null si no aplica. */
+  whatsappHref: string | null;
 }) {
   const registered =
     shipment.staName && shipment.sentAt
@@ -476,8 +500,53 @@ function StaShipmentPanel({
       {shipment.resolution ? (
         <dl className="flex flex-col gap-3 border-t border-line pt-4">
           <Field label="Respuesta de la marca">{shipment.resolution}</Field>
-          <Field label="Fecha de retorno">{shipment.returnedOn}</Field>
+          {shipment.returnedOn ? (
+            <Field label="Fecha de retorno">{shipment.returnedOn}</Field>
+          ) : null}
+          {shipment.quote ? (
+            <>
+              <Field label="Reparación de la marca" mono>
+                {formatPEN(shipment.quote.amountCents)}
+              </Field>
+              <Field label="Respuesta del cliente">
+                {QUOTE_RESPONSE_LABELS[shipment.quote.response]}
+                {shipment.quote.respondedAt ? (
+                  <span className="text-fg-muted">
+                    {" "}
+                    ·{" "}
+                    <time dateTime={shipment.quote.respondedAt.toISOString()}>
+                      {formatLimaDateTime(shipment.quote.respondedAt)}
+                    </time>
+                  </span>
+                ) : null}
+              </Field>
+            </>
+          ) : null}
+          {shipment.managementFeeCents !== null ? (
+            <Field label="Gestión de garantía" mono>
+              {formatPEN(shipment.managementFeeCents)}
+            </Field>
+          ) : null}
         </dl>
+      ) : null}
+      {order.permissions.showStaQuoteNotice && whatsappHref ? (
+        order.permissions.canStaQuoteNotice ? (
+          <a
+            href={whatsappHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={buttonClassName("secondary", "self-start")}
+          >
+            <ChatIcon className="size-4" />
+            Enviar por WhatsApp
+            <span className="sr-only"> (se abre en una pestaña nueva)</span>
+          </a>
+        ) : (
+          <Button variant="secondary" disabled className="self-start">
+            <ChatIcon className="size-4" />
+            Enviar por WhatsApp
+          </Button>
+        )
       ) : null}
       {order.permissions.showStaShipment || order.permissions.showStaReturn ? (
         <div className="flex flex-wrap gap-3">
@@ -486,6 +555,9 @@ function StaShipmentPanel({
               orderId={order.id}
               orderNumber={order.number}
               sentAt={registered.sentAt}
+              suggestedManagementFee={centsToDecimalString(
+                order.staShipment?.suggestedManagementFeeCents ?? 0,
+              )}
               disabled={!order.permissions.canStaReturn}
             />
           ) : null}

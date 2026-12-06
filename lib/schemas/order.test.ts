@@ -11,7 +11,12 @@ import {
   orderEditSchema,
   orderNoteSchema,
   orderStatusChangeSchema,
+  STA_MANAGEMENT_REQUIRED,
+  STA_QUOTE_NOT_POSITIVE,
+  STA_QUOTE_REQUIRED,
+  staExternalQuoteSchema,
   staReturnSchema,
+  staUserFaultSchema,
   staShipmentSchema,
   warrantyPurchaseSchema,
 } from "./order";
@@ -476,5 +481,78 @@ describe("respuesta de la marca (HU-19)", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("falla de usuario con la gestión del STA", () => {
+  const parse = (managementFee: unknown) =>
+    staUserFaultSchema.safeParse({
+      resolution: "USER_FAULT",
+      returnedAt: "2026-12-01",
+      managementFee,
+    });
+
+  it("pide la gestión en céntimos; S/ 0 la exonera", () => {
+    expect(parse("80")).toMatchObject({
+      success: true,
+      data: { managementFee: 8000 },
+    });
+    expect(parse("0")).toMatchObject({
+      success: true,
+      data: { managementFee: 0 },
+    });
+  });
+
+  it.each([
+    ["", STA_MANAGEMENT_REQUIRED],
+    [undefined, STA_MANAGEMENT_REQUIRED],
+    ["-5", "El monto no puede ser negativo."],
+  ])("rechaza %j", (managementFee, error) => {
+    const result = parse(managementFee);
+    expect(result.success).toBe(false);
+    if (result.success) return;
+    expect(fieldErrorsFromZod(result.error)).toEqual({ managementFee: error });
+  });
+});
+
+describe("cotización externa de la marca (HU-28)", () => {
+  const parse = (amount: unknown, managementFee: unknown = "50") =>
+    staExternalQuoteSchema.safeParse({ amount, managementFee });
+
+  it("convierte el monto y la gestión a céntimos", () => {
+    expect(parse(" 350.5 ")).toEqual({
+      success: true,
+      data: { amount: 35050, managementFee: 5000 },
+    });
+    expect(parse("1200", "0")).toEqual({
+      success: true,
+      data: { amount: 120000, managementFee: 0 },
+    });
+  });
+
+  it("pide la gestión", () => {
+    const result = parse("350", "");
+    expect(result.success).toBe(false);
+    if (result.success) return;
+    expect(fieldErrorsFromZod(result.error)).toEqual({
+      managementFee: STA_MANAGEMENT_REQUIRED,
+    });
+  });
+
+  it.each([
+    ["", STA_QUOTE_REQUIRED],
+    [undefined, STA_QUOTE_REQUIRED],
+    ["0", STA_QUOTE_NOT_POSITIVE],
+    ["0.00", STA_QUOTE_NOT_POSITIVE],
+    ["-10", "El monto no puede ser negativo."],
+    [
+      "10.555",
+      "Ingresa un monto válido, con hasta 2 decimales (por ejemplo, 35.50).",
+    ],
+  ])("rechaza %j", (amount, error) => {
+    const result = parse(amount);
+    expect(result.success).toBe(false);
+    if (result.success) return;
+    expect(fieldErrorsFromZod(result.error)).toEqual({ amount: error });
   });
 });

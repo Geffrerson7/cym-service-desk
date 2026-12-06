@@ -52,6 +52,8 @@ export function trackingSteps(input: {
   quoteResponse: QuoteResponse | null;
   /** Espera aprobación, pero la tienda aún no registra la cotización. */
   quotePreparing: boolean;
+  /** La cotización es la externa de la marca (HU-28). */
+  quoteFromBrand?: boolean;
 }): TrackingStep[] {
   const waiting = input.status === "WAITING_APPROVAL";
   const answered =
@@ -109,6 +111,9 @@ function noteFor(
   if (state !== "current") return null;
   switch (key) {
     case "QUOTE":
+      if (input.quoteFromBrand) {
+        return "La marca revisó tu equipo. Revisa su cotización y respóndenos.";
+      }
       return input.quotePreparing
         ? "Revisamos tu equipo y estamos preparando la cotización."
         : "Revisamos tu equipo. Revisa la cotización y respóndenos.";

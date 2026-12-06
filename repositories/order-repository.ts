@@ -254,6 +254,10 @@ export function findOrderDetail(id: string) {
       staSentAt: true,
       staResolution: true,
       staReturnedAt: true,
+      staQuoteAmount: true,
+      staQuoteResponse: true,
+      staQuoteRespondedAt: true,
+      managementFeeOverride: true,
       branch: {
         select: {
           name: true,
@@ -311,6 +315,11 @@ export function findOrderByTrackingToken(trackingToken: string) {
       brand: true,
       model: true,
       staSentAt: true,
+      staQuoteAmount: true,
+      staQuoteResponse: true,
+      staQuoteRespondedAt: true,
+      diagnosisFeeOverride: true,
+      managementFeeOverride: true,
       equipmentType: { select: { name: true } },
       customer: { select: { documentNumber: true } },
       branch: {
@@ -696,6 +705,7 @@ export function findOrderForShipment(id: string) {
       branchId: true,
       staName: true,
       staSentAt: true,
+      managementFeeOverride: true,
     },
   });
 }
@@ -739,6 +749,17 @@ export function registerStaShipment(data: {
 }
 
 /**
+ * Monto de gestión que cobra el STA: queda como la gestión propia de la orden
+ * (`managementFeeOverride`). `adjustedDetail` es el ajuste de tarifa para el
+ * historial (TARIFF_ADJUSTED), o null si el monto no cambió.
+ */
+export type StaManagementFee = {
+  /** Monto en soles como texto decimal ("50.00"). */
+  amount: string;
+  adjustedDetail: string | null;
+};
+
+/**
  * Registra la respuesta de la marca y el retorno del equipo (HU-19) solo si la
  * orden sigue en ENVIADO_A_STA con el envío que vio el administrador: cambia
  * el estado y guarda la resolución y la fecha. El historial (STA_RESOLVED, con
@@ -753,6 +774,8 @@ export function registerStaReturn(data: {
   returnedAt: Date;
   toStatus: OrderStatus;
   detail: string;
+  /** Gestión que cobra el STA (falla de usuario); null si no se cobra. */
+  management: StaManagementFee | null;
 }): Promise<boolean> {
   return prisma.$transaction(async (tx) => {
     const { count } = await tx.serviceOrder.updateMany({
@@ -765,9 +788,23 @@ export function registerStaReturn(data: {
         status: data.toStatus,
         staResolution: data.resolution,
         staReturnedAt: data.returnedAt,
+        ...(data.management
+          ? { managementFeeOverride: data.management.amount }
+          : {}),
       },
     });
     if (count === 0) return false;
+
+    if (data.management?.adjustedDetail) {
+      await tx.orderEvent.create({
+        data: {
+          orderId: data.orderId,
+          type: "TARIFF_ADJUSTED",
+          actorId: data.actorId,
+          detail: data.management.adjustedDetail,
+        },
+      });
+    }
 
     await tx.orderEvent.create({
       data: {
@@ -781,6 +818,130 @@ export function registerStaReturn(data: {
     });
     return true;
   });
+}
+
+// ── Cotización externa de la marca (HU-28) ──────────────────────
+
+/**
+ * Registra la cotización externa de la marca solo si la orden sigue en
+ * ENVIADO_A_STA con el envío que vio el administrador: cambia el estado,
+ * guarda el monto y deja la respuesta del cliente pendiente. El historial
+ * (STA_RESOLVED, con los estados anterior y nuevo) va en la misma
+ * transacción. false si la orden cambió.
+ */
+export function registerStaExternalQuote(data: {
+  orderId: string;
+  actorId: string;
+  expectedSentAt: Date;
+  /** Monto en soles como texto decimal ("350.00"). */
+  amount: string;
+  toStatus: OrderStatus;
+  detail: string;
+  /** Gestión que cobra el STA. */
+  management: StaManagementFee;
+}): Promise<boolean> {
+  return prisma.$transaction(async (tx) => {
+    const { count } = await tx.serviceOrder.updateMany({
+      where: {
+        id: data.orderId,
+        status: "ENVIADO_A_STA",
+        staSentAt: data.expectedSentAt,
+      },
+      data: {
+        status: data.toStatus,
+        staResolution: "EXTERNAL_QUOTE",
+        staQuoteAmount: data.amount,
+        staQuoteResponse: "PENDING",
+        staQuoteRespondedAt: null,
+        managementFeeOverride: data.management.amount,
+      },
+    });
+    if (count === 0) return false;
+
+    if (data.management.adjustedDetail) {
+      await tx.orderEvent.create({
+        data: {
+          orderId: data.orderId,
+          type: "TARIFF_ADJUSTED",
+          actorId: data.actorId,
+          detail: data.management.adjustedDetail,
+        },
+      });
+    }
+
+    await tx.orderEvent.create({
+      data: {
+        orderId: data.orderId,
+        type: "STA_RESOLVED",
+        actorId: data.actorId,
+        fromStatus: "ENVIADO_A_STA",
+        toStatus: data.toStatus,
+        detail: data.detail,
+      },
+    });
+    return true;
+  });
+}
+
+export type RespondStaQuoteOutcome = "ok" | "answered" | "changed";
+
+/**
+ * Guarda la respuesta del cliente a la cotización de la marca solo si la
+ * orden sigue en ESPERANDO_APROB_STA con la respuesta pendiente (una sola
+ * vez, aunque lleguen dos envíos a la vez). El historial (respuesta y cambio
+ * de estado, sin usuario: lo hizo el cliente) va en la misma transacción.
+ */
+export async function respondToStaQuote(data: {
+  orderId: string;
+  toStatus: OrderStatus;
+  response: "APPROVED" | "REJECTED";
+  detail: string;
+  statusDetail: string;
+}): Promise<RespondStaQuoteOutcome> {
+  const saved = await prisma.$transaction(async (tx) => {
+    const { count } = await tx.serviceOrder.updateMany({
+      where: {
+        id: data.orderId,
+        status: "ESPERANDO_APROB_STA",
+        staQuoteResponse: "PENDING",
+      },
+      data: {
+        status: data.toStatus,
+        staQuoteResponse: data.response,
+        staQuoteRespondedAt: new Date(),
+      },
+    });
+    if (count === 0) return false;
+
+    await tx.orderEvent.create({
+      data: {
+        orderId: data.orderId,
+        type:
+          data.response === "APPROVED" ? "QUOTE_APPROVED" : "QUOTE_REJECTED",
+        detail: data.detail,
+      },
+    });
+    await tx.orderEvent.create({
+      data: {
+        orderId: data.orderId,
+        type: "STATUS_CHANGED",
+        fromStatus: "ESPERANDO_APROB_STA",
+        toStatus: data.toStatus,
+        detail: data.statusDetail,
+      },
+    });
+    return true;
+  });
+  if (saved) return "ok";
+
+  const current = await prisma.serviceOrder.findUnique({
+    where: { id: data.orderId },
+    select: { staQuoteResponse: true },
+  });
+  return current?.staQuoteResponse === "APPROVED" ||
+    current?.staQuoteResponse === "REJECTED"
+    ? "answered"
+    : "changed";
 }
 
 // ── Deshacer el último cambio de estado (ADMIN_GENERAL) ─────────

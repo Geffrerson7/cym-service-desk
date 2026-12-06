@@ -10,6 +10,7 @@ import { trackingSteps } from "@/lib/tracking-steps";
 import { getTrackingView, type PublicOrder } from "@/services/tracking";
 
 import { leaveTrackingAction } from "./actions";
+import { BrandQuoteResponse } from "./brand-quote-response";
 import { QuoteResponse } from "./quote-response";
 import { StatusStepper } from "./status-stepper";
 import { TrackingAccessForm } from "./tracking-access-form";
@@ -104,12 +105,18 @@ function OrderStatusView({
               status: order.status,
               receivedOn: order.receivedOn,
               statusNote: order.statusNote,
-              quoteResponse: order.quote?.response ?? null,
+              quoteResponse:
+                order.brandQuote?.response ?? order.quote?.response ?? null,
               quotePreparing: order.quotePreparing,
+              quoteFromBrand: order.brandQuote !== null,
             })}
           />
         </div>
       </Card>
+
+      {order.brandQuote ? (
+        <BrandQuoteResponse token={token} quote={order.brandQuote} />
+      ) : null}
 
       {order.quote ? (
         <QuoteResponse token={token} quote={order.quote} />

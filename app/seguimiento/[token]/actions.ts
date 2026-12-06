@@ -10,13 +10,20 @@ import {
   UNEXPECTED_ERROR,
 } from "@/lib/action-result";
 import { trackingPath } from "@/lib/order-number";
-import { quoteResponseSchema } from "@/lib/schemas/quote";
+import {
+  quoteResponseSchema,
+  staQuoteResponseSchema,
+} from "@/lib/schemas/quote";
 import { trackingAccessSchema } from "@/lib/schemas/tracking";
 import {
   TRACKING_ACCESS_COOKIE,
   TRACKING_ACCESS_SECONDS,
 } from "@/lib/tracking-access";
-import { respondToQuote, verifyTrackingDocument } from "@/services/tracking";
+import {
+  respondToQuote,
+  respondToStaQuote,
+  verifyTrackingDocument,
+} from "@/services/tracking";
 
 /** Opciones de la cookie: solo viaja a la página de este enlace. */
 function accessCookieOptions(token: string, maxAge: number) {
@@ -104,6 +111,41 @@ export async function respondToQuoteAction(
     // Sin el token ni datos del cliente en el registro.
     console.error(
       "[respondToQuoteAction] error inesperado:",
+      error instanceof Error ? error.name : "desconocido",
+    );
+    return fail(UNEXPECTED_ERROR);
+  }
+  // También al fallar: si ya estaba respondida, la página muestra la respuesta.
+  refresh();
+  return result;
+}
+
+/**
+ * El cliente aprueba o rechaza la cotización externa de la marca (HU-28). La
+ * cookie de acceso de este enlace se verifica en el servicio; aquí solo se lee.
+ */
+export async function respondToStaQuoteAction(
+  token: string,
+  _previous: ActionResult<{ response: "APPROVED" | "REJECTED" }> | null,
+  formData: FormData,
+): Promise<ActionResult<{ response: "APPROVED" | "REJECTED" }>> {
+  const parsed = staQuoteResponseSchema.safeParse({
+    decision: formData.get("decision"),
+  });
+  if (!parsed.success) return failFromZod(parsed.error);
+
+  let result: ActionResult<{ response: "APPROVED" | "REJECTED" }>;
+  try {
+    result = await respondToStaQuote(
+      token,
+      (await cookies()).get(TRACKING_ACCESS_COOKIE)?.value,
+      parsed.data,
+      await headers(),
+    );
+  } catch (error) {
+    // Sin el token ni datos del cliente en el registro.
+    console.error(
+      "[respondToStaQuoteAction] error inesperado:",
       error instanceof Error ? error.name : "desconocido",
     );
     return fail(UNEXPECTED_ERROR);

@@ -52,6 +52,9 @@ export type RevertCleanup = {
   staSentAt?: null;
   staResolution?: null;
   staReturnedAt?: null;
+  staQuoteAmount?: null;
+  staQuoteResponse?: null | "PENDING";
+  staQuoteRespondedAt?: null;
 };
 
 /**
@@ -61,7 +64,10 @@ export type RevertCleanup = {
  * - INGRESADO_GARANTIA: los datos de compra y la excepción (HU-16).
  * - EVALUACION_GARANTIA: la causa de la falla (clasificación, HU-17) y, si
  *   se registró, el envío a la marca (HU-18).
- * - ENVIADO_A_STA: la respuesta de la marca y la fecha de retorno (HU-19).
+ * - ENVIADO_A_STA: la respuesta de la marca y la fecha de retorno (HU-19) o
+ *   la cotización externa (HU-28).
+ * - ESPERANDO_APROB_STA: la respuesta del cliente a la cotización de la marca,
+ *   que vuelve a quedar pendiente para que el cliente responda de nuevo.
  */
 export function revertCleanup(target: OrderStatus): {
   data: RevertCleanup;
@@ -97,8 +103,21 @@ export function revertCleanup(target: OrderStatus): {
       };
     case "ENVIADO_A_STA":
       return {
-        data: { staResolution: null, staReturnedAt: null },
-        effect: "Se borran la respuesta de la marca y la fecha de retorno.",
+        data: {
+          staResolution: null,
+          staReturnedAt: null,
+          staQuoteAmount: null,
+          staQuoteResponse: null,
+          staQuoteRespondedAt: null,
+        },
+        effect:
+          "Se borran la respuesta de la marca y la fecha de retorno o, si la hubo, la cotización externa.",
+      };
+    case "ESPERANDO_APROB_STA":
+      return {
+        data: { staQuoteResponse: "PENDING", staQuoteRespondedAt: null },
+        effect:
+          "Se borra la respuesta del cliente a la cotización de la marca: podrá responder de nuevo desde su consulta.",
       };
     default:
       return { data: {}, effect: null };

@@ -7,7 +7,7 @@ import {
   PhysicalCondition,
 } from "@/generated/prisma/enums";
 import { customerFields, refineCustomer } from "@/lib/schemas/customer";
-import { requiredText } from "@/lib/schemas/common";
+import { amountSchema, requiredText } from "@/lib/schemas/common";
 import { isPlainDate, todayInLima } from "@/lib/dates";
 
 /** Texto opcional: vacío se guarda como null. */
@@ -310,6 +310,50 @@ export const staReturnSchema = z.object({
 });
 
 export type StaReturnInput = z.infer<typeof staReturnSchema>;
+
+export const STA_MANAGEMENT_REQUIRED = "Ingresa el monto de gestión.";
+
+/**
+ * Monto de gestión de garantía que cobra este STA: no todos tienen la misma
+ * tarifa. Se pide con "Falla de usuario" y con "Cotización externa", las
+ * respuestas que cobran gestión. S/ 0 exonera la gestión.
+ */
+const staManagementFee = amountSchema(STA_MANAGEMENT_REQUIRED);
+
+/** "Falla de usuario" (HU-19): la respuesta, el retorno y la gestión. */
+export const staUserFaultSchema = staReturnSchema.extend({
+  managementFee: staManagementFee,
+});
+
+export type StaUserFaultInput = z.infer<typeof staUserFaultSchema>;
+
+/**
+ * Opciones del formulario "Respuesta de la marca": las dos de la HU-19, que
+ * dejan la orden lista para entrega, y la cotización externa (HU-28).
+ */
+export const STA_RESPONSE_OPTIONS = [
+  ...STA_RETURN_RESOLUTIONS,
+  "EXTERNAL_QUOTE",
+] as const;
+
+export const STA_QUOTE_REQUIRED = "Ingresa el monto de la cotización.";
+export const STA_QUOTE_NOT_POSITIVE =
+  "El monto de la cotización debe ser mayor a S/ 0.";
+
+/**
+ * Cotización externa de la marca (HU-28, criterio 1): el monto de la
+ * reparación que cotizó el STA, en céntimos y mayor a S/ 0 (una reparación
+ * sin costo es "Garantía aprobada"), y la gestión que cobra el STA. El equipo
+ * sigue en la marca, así que no hay fecha de retorno.
+ */
+export const staExternalQuoteSchema = z.object({
+  amount: amountSchema(STA_QUOTE_REQUIRED).refine((cents) => cents > 0, {
+    error: STA_QUOTE_NOT_POSITIVE,
+  }),
+  managementFee: staManagementFee,
+});
+
+export type StaExternalQuoteInput = z.output<typeof staExternalQuoteSchema>;
 
 export const ACCESSORIES_NOT_CHECKED =
   "Confirma que verificaste el equipo y los accesorios con el cliente.";

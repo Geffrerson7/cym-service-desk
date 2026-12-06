@@ -666,6 +666,10 @@ suite("order-repository (Postgres)", async () => {
       returnedAt: new Date("2026-12-10T00:00:00Z"),
       toStatus: "LISTO_ENTREGA_GARANTIA" as const,
       detail: "Falla de usuario. Retorno el 10/12/2026.",
+      management: {
+        amount: "80.00",
+        adjustedDetail: "Monto de gestión: de S/ 50.00 a S/ 80.00.",
+      },
     };
     // Con un envío distinto al que vio el administrador no se aplica.
     await expect(
@@ -680,13 +684,29 @@ suite("order-repository (Postgres)", async () => {
 
     const saved = await prisma.serviceOrder.findUniqueOrThrow({
       where: { id: order.id },
-      select: { status: true, staResolution: true, staReturnedAt: true },
+      select: {
+        status: true,
+        staResolution: true,
+        staReturnedAt: true,
+        managementFeeOverride: true,
+      },
     });
-    expect(saved).toEqual({
+    expect(saved).toMatchObject({
       status: "LISTO_ENTREGA_GARANTIA",
       staResolution: "USER_FAULT",
       staReturnedAt: new Date("2026-12-10T00:00:00Z"),
     });
+    // La gestión del STA queda como la de la orden, con su ajuste.
+    expect(saved.managementFeeOverride?.toFixed(2)).toBe("80.00");
+    const adjusted = await prisma.orderEvent.findMany({
+      where: { orderId: order.id, type: "TARIFF_ADJUSTED" },
+    });
+    expect(adjusted).toEqual([
+      expect.objectContaining({
+        actorId: ids.admin,
+        detail: "Monto de gestión: de S/ 50.00 a S/ 80.00.",
+      }),
+    ]);
     const events = await repo.listStatusEvents(order.id);
     expect(events.at(-1)).toMatchObject({
       type: "STA_RESOLVED",
@@ -703,6 +723,113 @@ suite("order-repository (Postgres)", async () => {
         detail: "Falla de usuario. Retorno el 10/12/2026.",
       }),
     ]);
+  });
+
+  it("registra la cotización de la marca y el cliente responde una sola vez (HU-28)", async () => {
+    const order = await repo.createServiceOrder({
+      ...newOrder(randomDni()),
+      type: "WARRANTY",
+      status: "ENVIADO_A_STA",
+    });
+    const sentAt = new Date("2026-12-03T00:00:00Z");
+    await prisma.serviceOrder.update({
+      where: { id: order.id },
+      data: { staName: "Servitec", staSentAt: sentAt },
+    });
+    const quote = {
+      orderId: order.id,
+      actorId: ids.admin,
+      expectedSentAt: sentAt,
+      amount: "350.50",
+      toStatus: "ESPERANDO_APROB_STA" as const,
+      detail: "Cotización externa: reparación de la marca por S/ 350.50.",
+      // Igual a la que ya tenía la orden: sin ajuste en el historial.
+      management: { amount: "50.00", adjustedDetail: null },
+    };
+    await expect(repo.registerStaExternalQuote(quote)).resolves.toBe(true);
+    // Ya no está en ENVIADO_A_STA: la segunda vez no se aplica.
+    await expect(repo.registerStaExternalQuote(quote)).resolves.toBe(false);
+
+    const quoted = await prisma.serviceOrder.findUniqueOrThrow({
+      where: { id: order.id },
+      select: {
+        status: true,
+        staResolution: true,
+        staQuoteAmount: true,
+        staQuoteResponse: true,
+        managementFeeOverride: true,
+      },
+    });
+    expect(quoted.managementFeeOverride?.toFixed(2)).toBe("50.00");
+    await expect(
+      prisma.orderEvent.count({
+        where: { orderId: order.id, type: "TARIFF_ADJUSTED" },
+      }),
+    ).resolves.toBe(0);
+    expect(quoted).toMatchObject({
+      status: "ESPERANDO_APROB_STA",
+      staResolution: "EXTERNAL_QUOTE",
+      staQuoteResponse: "PENDING",
+    });
+    expect(quoted.staQuoteAmount?.toFixed(2)).toBe("350.50");
+
+    // Dos respuestas a la vez: solo una se guarda.
+    const respond = (response: "APPROVED" | "REJECTED") =>
+      repo.respondToStaQuote({
+        orderId: order.id,
+        toStatus: "LISTO_ENTREGA_GARANTIA",
+        response,
+        detail: `Respuesta ${response}`,
+        statusDetail: "El cliente respondió.",
+      });
+    const outcomes = await Promise.all([
+      respond("APPROVED"),
+      respond("REJECTED"),
+    ]);
+    expect([...outcomes].sort()).toEqual(["answered", "ok"]);
+
+    const answered = await prisma.serviceOrder.findUniqueOrThrow({
+      where: { id: order.id },
+      select: {
+        status: true,
+        staQuoteResponse: true,
+        staQuoteRespondedAt: true,
+      },
+    });
+    expect(answered.status).toBe("LISTO_ENTREGA_GARANTIA");
+    expect(answered.staQuoteRespondedAt).toBeInstanceOf(Date);
+
+    const events = await prisma.orderEvent.findMany({
+      where: {
+        orderId: order.id,
+        type: {
+          in: [
+            "STA_RESOLVED",
+            "QUOTE_APPROVED",
+            "QUOTE_REJECTED",
+            "STATUS_CHANGED",
+          ],
+        },
+      },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    });
+    const response =
+      answered.staQuoteResponse === "APPROVED"
+        ? "QUOTE_APPROVED"
+        : "QUOTE_REJECTED";
+    expect(events.map((event) => event.type).sort()).toEqual(
+      ["STA_RESOLVED", response, "STATUS_CHANGED"].sort(),
+    );
+    // La respuesta es del cliente: sin usuario.
+    expect(events.filter((event) => event.type !== "STA_RESOLVED")).toEqual([
+      expect.objectContaining({ actorId: null }),
+      expect.objectContaining({ actorId: null }),
+    ]);
+    const statusEvents = await repo.listStatusEvents(order.id);
+    expect(statusEvents.at(-1)).toMatchObject({
+      type: "STATUS_CHANGED",
+      toStatus: "LISTO_ENTREGA_GARANTIA",
+    });
   });
 
   it("transfiere la orden sin técnico y conserva número, estado y token (HU-24)", async () => {
