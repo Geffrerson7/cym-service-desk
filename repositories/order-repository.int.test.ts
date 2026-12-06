@@ -725,6 +725,70 @@ suite("order-repository (Postgres)", async () => {
     ]);
   });
 
+  it("registra la nota de crédito y cierra la orden una sola vez (HU-29)", async () => {
+    const order = await repo.createServiceOrder({
+      ...newOrder(randomDni()),
+      type: "WARRANTY",
+      status: "ENVIADO_A_STA",
+    });
+    const sentAt = new Date("2026-12-03T00:00:00Z");
+    await prisma.serviceOrder.update({
+      where: { id: order.id },
+      data: { staName: "Servitec", staSentAt: sentAt },
+    });
+    const data = {
+      orderId: order.id,
+      actorId: ids.admin,
+      expectedSentAt: sentAt,
+      toStatus: "CERRADO_NOTA_CREDITO" as const,
+      creditNote: { type: "CREDIT_BALANCE" as const, amount: "1200.50" },
+      detail: "Nota de crédito: saldo a favor de S/ 1,200.50.",
+    };
+    // Dos registros a la vez: solo uno se aplica.
+    const outcomes = await Promise.all([
+      repo.registerStaCreditNote(data),
+      repo.registerStaCreditNote({
+        ...data,
+        creditNote: { type: "PRODUCT_EXCHANGE", product: "Laptop equivalente" },
+      }),
+    ]);
+    expect([...outcomes].sort()).toEqual([false, true]);
+
+    const saved = await prisma.serviceOrder.findUniqueOrThrow({
+      where: { id: order.id },
+      select: {
+        status: true,
+        staResolution: true,
+        creditNoteType: true,
+        creditNoteProduct: true,
+        creditNoteAmount: true,
+        staReturnedAt: true,
+      },
+    });
+    expect(saved.status).toBe("CERRADO_NOTA_CREDITO");
+    expect(saved.staResolution).toBe("CREDIT_NOTE");
+    expect(saved.staReturnedAt).toBeNull();
+    // Se guarda solo lo del tipo elegido.
+    if (saved.creditNoteType === "CREDIT_BALANCE") {
+      expect(saved.creditNoteAmount?.toFixed(2)).toBe("1200.50");
+      expect(saved.creditNoteProduct).toBeNull();
+    } else {
+      expect(saved.creditNoteProduct).toBe("Laptop equivalente");
+      expect(saved.creditNoteAmount).toBeNull();
+    }
+    await expect(
+      prisma.orderEvent.count({
+        where: {
+          orderId: order.id,
+          type: "STA_RESOLVED",
+          actorId: ids.admin,
+          fromStatus: "ENVIADO_A_STA",
+          toStatus: "CERRADO_NOTA_CREDITO",
+        },
+      }),
+    ).resolves.toBe(1);
+  });
+
   it("registra la cotización de la marca y el cliente responde una sola vez (HU-28)", async () => {
     const order = await repo.createServiceOrder({
       ...newOrder(randomDni()),

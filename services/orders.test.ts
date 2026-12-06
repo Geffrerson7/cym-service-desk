@@ -27,6 +27,7 @@ const orderRepo = vi.hoisted(() => ({
   registerStaShipment: vi.fn(),
   registerStaReturn: vi.fn(),
   registerStaExternalQuote: vi.fn(),
+  registerStaCreditNote: vi.fn(),
   listStatusEvents: vi.fn(),
   revertOrderStatus: vi.fn(),
   transferOrder: vi.fn(),
@@ -103,6 +104,7 @@ const {
   SHIPMENT_NOT_AT_STA,
   registerStaReturn,
   registerStaExternalQuote,
+  registerStaCreditNote,
   RETURN_BEFORE_SHIPMENT,
   RETURN_NOT_AT_STA,
   transferOrder,
@@ -521,6 +523,9 @@ const storedOrder = {
   staResolution: null,
   staReturnedAt: null,
   managementFeeOverride: null,
+  creditNoteType: null,
+  creditNoteProduct: null,
+  creditNoteAmount: null,
   brand: null,
   model: null,
   serialNumber: null,
@@ -2117,6 +2122,7 @@ describe("getOrderDetail: envío a la marca (HU-18)", () => {
       quote: null,
       managementFeeCents: null,
       suggestedManagementFeeCents: null,
+      creditNote: null,
     });
     // Sin envío registrado todavía no se registra la respuesta (HU-19).
     expect(admin.order.permissions.showStaReturn).toBe(false);
@@ -2156,6 +2162,7 @@ describe("getOrderDetail: envío a la marca (HU-18)", () => {
       managementFeeCents: null,
       // Precarga la gestión global en "Registrar respuesta de la marca".
       suggestedManagementFeeCents: 5000,
+      creditNote: null,
     });
     // HU-19: ya en la marca, el administrador registra la respuesta.
     expect(inBrand.order.permissions.showStaReturn).toBe(true);
@@ -2465,6 +2472,155 @@ describe("registerStaExternalQuote (HU-28)", () => {
         managementFee: 5000,
       }),
     ).resolves.toEqual({ ok: false, error: ORDER_CHANGED });
+  });
+});
+
+describe("registerStaCreditNote (HU-29)", () => {
+  const sentAt = new Date("2026-12-03T00:00:00Z");
+  const stored = {
+    id: "o1",
+    status: "ENVIADO_A_STA",
+    receivedAt: new Date("2026-12-02T15:00:00Z"),
+    branchId: "b1",
+    staName: "Servitec Lima",
+    staSentAt: sentAt,
+    managementFeeOverride: null,
+  };
+  const exchange = {
+    creditNoteType: "PRODUCT_EXCHANGE",
+    product: "Laptop HP 15 equivalente",
+  } as const;
+
+  beforeEach(() => {
+    orderRepo.findOrderForShipment.mockResolvedValue(stored);
+    orderRepo.registerStaCreditNote.mockResolvedValue(true);
+  });
+
+  it("canje por producto equivalente: cierra la orden con el producto en el historial", async () => {
+    await expect(
+      registerStaCreditNote(branchAdmin, "o1", exchange),
+    ).resolves.toEqual({ ok: true, data: { status: "CERRADO_NOTA_CREDITO" } });
+    expect(orderRepo.registerStaCreditNote).toHaveBeenCalledWith({
+      orderId: "o1",
+      actorId: "recepcion",
+      expectedSentAt: sentAt,
+      toStatus: "CERRADO_NOTA_CREDITO",
+      creditNote: {
+        type: "PRODUCT_EXCHANGE",
+        product: "Laptop HP 15 equivalente",
+      },
+      detail:
+        "Nota de crédito: canje por producto equivalente (Laptop HP 15 equivalente).",
+    });
+  });
+
+  it("saldo a favor: cierra la orden con el monto en el historial", async () => {
+    await expect(
+      registerStaCreditNote(general, "o1", {
+        creditNoteType: "CREDIT_BALANCE",
+        balance: 120050,
+      }),
+    ).resolves.toEqual({ ok: true, data: { status: "CERRADO_NOTA_CREDITO" } });
+    expect(orderRepo.registerStaCreditNote).toHaveBeenCalledWith(
+      expect.objectContaining({
+        creditNote: { type: "CREDIT_BALANCE", amount: "1200.50" },
+        detail: `Nota de crédito: saldo a favor de ${formatPEN(120050)}.`,
+      }),
+    );
+  });
+
+  it("primero se registra el envío, y solo en Enviado a la marca", async () => {
+    orderRepo.findOrderForShipment.mockResolvedValue({
+      ...stored,
+      staName: null,
+      staSentAt: null,
+    });
+    await expect(
+      registerStaCreditNote(general, "o1", exchange),
+    ).resolves.toEqual({ ok: false, error: RETURN_BEFORE_SHIPMENT });
+
+    // Ya cerrada (u otro estado): no admite otra resolución.
+    orderRepo.findOrderForShipment.mockResolvedValue({
+      ...stored,
+      status: "CERRADO_NOTA_CREDITO",
+    });
+    await expect(
+      registerStaCreditNote(general, "o1", exchange),
+    ).resolves.toEqual({ ok: false, error: RETURN_NOT_AT_STA });
+    expect(orderRepo.registerStaCreditNote).not.toHaveBeenCalled();
+  });
+
+  it("demo, técnico y administrador de otra sucursal no pueden", async () => {
+    await expect(registerStaCreditNote(demo, "o1", exchange)).resolves.toEqual({
+      ok: false,
+      error: DEMO_READ_ONLY,
+    });
+    await expect(
+      registerStaCreditNote(technician, "o1", exchange),
+    ).resolves.toEqual({ ok: false, error: FORBIDDEN });
+    await expect(
+      registerStaCreditNote({ ...branchAdmin, branchId: "b9" }, "o1", exchange),
+    ).resolves.toEqual({ ok: false, error: FORBIDDEN });
+    expect(orderRepo.registerStaCreditNote).not.toHaveBeenCalled();
+  });
+
+  it("si otra persona cambió la orden mientras tanto, se rechaza", async () => {
+    orderRepo.registerStaCreditNote.mockResolvedValue(false);
+    await expect(
+      registerStaCreditNote(general, "o1", exchange),
+    ).resolves.toEqual({ ok: false, error: ORDER_CHANGED });
+  });
+});
+
+describe("getOrderDetail: nota de crédito (HU-29)", () => {
+  const closed = {
+    ...storedOrder,
+    type: "WARRANTY",
+    status: "CERRADO_NOTA_CREDITO",
+    staName: "Servitec Lima",
+    staSentAt: new Date("2026-12-03T00:00:00Z"),
+    staResolution: "CREDIT_NOTE",
+    creditNoteType: "CREDIT_BALANCE",
+    creditNoteAmount: { toFixed: (digits: number) => (1200).toFixed(digits) },
+  };
+
+  it("muestra cómo se aplicó y ya no ofrece acciones (criterio 3)", async () => {
+    orderRepo.findOrderDetail.mockResolvedValue(closed);
+    const result = await getOrderDetail(general, "o1");
+    if (result.status !== "ok") throw new Error("se esperaba ok");
+    expect(result.order.staShipment).toMatchObject({
+      state: null,
+      resolution: "Nota de crédito",
+      creditNote: {
+        type: "Saldo a favor",
+        product: null,
+        amountCents: 120000,
+      },
+    });
+    expect(result.order.permissions).toMatchObject({
+      showStaReturn: false,
+      showStaShipment: false,
+      showTransfer: false,
+      showRevert: false,
+      showEdit: false,
+      showDeliver: false,
+    });
+  });
+
+  it("con canje muestra el producto", async () => {
+    orderRepo.findOrderDetail.mockResolvedValue({
+      ...closed,
+      creditNoteType: "PRODUCT_EXCHANGE",
+      creditNoteProduct: "Laptop HP 15 equivalente",
+      creditNoteAmount: null,
+    });
+    const result = await getOrderDetail(general, "o1");
+    if (result.status !== "ok") throw new Error("se esperaba ok");
+    expect(result.order.staShipment?.creditNote).toEqual({
+      type: "Canje por producto equivalente",
+      product: "Laptop HP 15 equivalente",
+      amountCents: null,
+    });
   });
 });
 

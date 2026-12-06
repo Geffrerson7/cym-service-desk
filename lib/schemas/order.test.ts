@@ -11,9 +11,14 @@ import {
   orderEditSchema,
   orderNoteSchema,
   orderStatusChangeSchema,
+  CREDIT_NOTE_AMOUNT_NOT_POSITIVE,
+  CREDIT_NOTE_AMOUNT_REQUIRED,
+  CREDIT_NOTE_PRODUCT_REQUIRED,
+  CREDIT_NOTE_TYPE_REQUIRED,
   STA_MANAGEMENT_REQUIRED,
   STA_QUOTE_NOT_POSITIVE,
   STA_QUOTE_REQUIRED,
+  staCreditNoteSchema,
   staExternalQuoteSchema,
   staReturnSchema,
   staUserFaultSchema,
@@ -554,5 +559,57 @@ describe("cotización externa de la marca (HU-28)", () => {
     expect(result.success).toBe(false);
     if (result.success) return;
     expect(fieldErrorsFromZod(result.error)).toEqual({ amount: error });
+  });
+});
+
+describe("nota de crédito de la marca (HU-29)", () => {
+  const errors = (input: Record<string, unknown>) => {
+    const result = staCreditNoteSchema.safeParse(input);
+    if (result.success) throw new Error("se esperaba un error");
+    return fieldErrorsFromZod(result.error);
+  };
+
+  it("canje: pide la descripción del producto", () => {
+    expect(
+      staCreditNoteSchema.parse({
+        creditNoteType: "PRODUCT_EXCHANGE",
+        product: "  Laptop HP 15 equivalente ",
+        balance: "",
+      }),
+    ).toEqual({
+      creditNoteType: "PRODUCT_EXCHANGE",
+      product: "Laptop HP 15 equivalente",
+    });
+    expect(
+      errors({ creditNoteType: "PRODUCT_EXCHANGE", product: " " }),
+    ).toEqual({ product: CREDIT_NOTE_PRODUCT_REQUIRED });
+    expect(
+      errors({ creditNoteType: "PRODUCT_EXCHANGE", product: "x".repeat(201) }),
+    ).toEqual({ product: "Máximo 200 caracteres." });
+  });
+
+  it("saldo a favor: pide un monto mayor a S/ 0, en céntimos", () => {
+    expect(
+      staCreditNoteSchema.parse({
+        creditNoteType: "CREDIT_BALANCE",
+        product: "",
+        balance: "1200.5",
+      }),
+    ).toEqual({ creditNoteType: "CREDIT_BALANCE", balance: 120050 });
+    expect(errors({ creditNoteType: "CREDIT_BALANCE", balance: "" })).toEqual({
+      balance: CREDIT_NOTE_AMOUNT_REQUIRED,
+    });
+    expect(errors({ creditNoteType: "CREDIT_BALANCE", balance: "0" })).toEqual({
+      balance: CREDIT_NOTE_AMOUNT_NOT_POSITIVE,
+    });
+  });
+
+  it("pide elegir cómo se aplica", () => {
+    expect(errors({ creditNoteType: "", product: "x" })).toEqual({
+      creditNoteType: CREDIT_NOTE_TYPE_REQUIRED,
+    });
+    expect(errors({ creditNoteType: "REFUND" })).toEqual({
+      creditNoteType: CREDIT_NOTE_TYPE_REQUIRED,
+    });
   });
 });
