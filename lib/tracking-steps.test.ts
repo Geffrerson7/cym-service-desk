@@ -58,6 +58,35 @@ describe("trackingSteps", () => {
     });
   });
 
+  it("con la cotización de la marca, el paso lo dice (HU-28)", () => {
+    const pending = trackingSteps({
+      ...base,
+      status: "WAITING_APPROVAL",
+      quoteResponse: "PENDING",
+      quoteFromBrand: true,
+    });
+    expect(pending[1]).toMatchObject({
+      key: "QUOTE",
+      state: "current",
+      note: "La marca revisó tu equipo. Revisa su cotización y respóndenos.",
+    });
+
+    // Rechazada: no hay reparación y queda listo para recojo.
+    expect(
+      summary({
+        ...base,
+        status: "READY",
+        quoteResponse: "REJECTED",
+        quoteFromBrand: true,
+      }),
+    ).toEqual([
+      "RECEIVED:done",
+      "QUOTE:done",
+      "READY:current",
+      "DELIVERED:upcoming",
+    ]);
+  });
+
   it("sin cotización registrada avisa que se está preparando", () => {
     const steps = trackingSteps({
       ...base,
