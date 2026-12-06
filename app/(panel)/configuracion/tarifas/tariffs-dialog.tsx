@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
 import { useFormValidation } from "@/components/ui/use-form-validation";
 import type { ActionResult } from "@/lib/action-result";
+import { sanitizeMoneyInput } from "@/lib/money";
 import { type TariffsFormValues, tariffsSchema } from "@/lib/schemas/settings";
 
 import { updateTariffsAction } from "./actions";
@@ -97,7 +98,11 @@ function TariffsForm({
       onChange: (event: ChangeEvent<HTMLInputElement>) =>
         setValues((previous) => ({
           ...previous,
-          [field]: event.target.value,
+          // Montos: números con hasta 2 decimales; días: solo dígitos.
+          [field]:
+            field === "serviceWarrantyDays"
+              ? event.target.value.replace(/\D/g, "")
+              : sanitizeMoneyInput(event.target.value),
         })),
       onBlur: () => touch(field),
       error: errorFor(field),

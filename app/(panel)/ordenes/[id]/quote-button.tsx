@@ -15,7 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Radio } from "@/components/ui/radio";
 import { useToast } from "@/components/ui/toast";
 import type { ActionResult } from "@/lib/action-result";
-import { formatPEN, parseMoneyToCents } from "@/lib/money";
+import { formatPEN, parseMoneyToCents, sanitizeMoneyInput } from "@/lib/money";
 import {
   MAX_PART_OPTIONS,
   MAX_QUOTE_ITEMS,
@@ -396,7 +396,7 @@ function ServiceFields({
         error={errorFor(`${base}.price`)}
         onBlur={() => touch(`${base}.price`)}
         onChange={(event: ChangeEvent<HTMLInputElement>) =>
-          onChange({ ...line, price: event.target.value })
+          onChange({ ...line, price: sanitizeMoneyInput(event.target.value) })
         }
       />
     </div>
@@ -490,7 +490,9 @@ function PartFields({
                 error={errorFor(`${optionBase}.price`)}
                 onBlur={() => touch(`${optionBase}.price`)}
                 onChange={(event: ChangeEvent<HTMLInputElement>) =>
-                  updateOption(position, { price: event.target.value })
+                  updateOption(position, {
+                    price: sanitizeMoneyInput(event.target.value),
+                  })
                 }
               />
               {several ? (
