@@ -25,7 +25,8 @@ export function describeEquipmentForMessage(equipment: {
 }
 
 /**
- * Mensaje para avisar al cliente que su cotización está lista (HU-26).
+ * Mensaje para avisar al cliente que su cotización está lista: la de la
+ * tienda (HU-26) o la cotización externa de la marca (HU-28, `fromBrand`).
  * Lleva el enlace de seguimiento, pero ni montos ni el número de documento:
  * para ver la cotización, el cliente escribe su DNI o RUC en la consulta.
  */
@@ -36,13 +37,17 @@ export function quoteReadyMessage(data: {
   equipment: string;
   branchName: string;
   trackingUrl: string;
+  fromBrand?: boolean;
 }): string {
   const document =
     data.documentType === "RUC" ? "el RUC de la empresa" : "tu DNI";
+  const ready = data.fromBrand
+    ? `La marca revisó tu ${data.equipment} (orden ${data.orderNumber}) y envió la cotización de la reparación.`
+    : `La cotización de tu ${data.equipment} (orden ${data.orderNumber}) ya está lista.`;
   return [
     `Hola, ${data.customerName}. Te escribimos de CYM Computadoras e Ingeniería, sucursal ${data.branchName}.`,
     "",
-    `La cotización de tu ${data.equipment} (orden ${data.orderNumber}) ya está lista. Puedes revisarla y aprobarla o rechazarla desde este enlace:`,
+    `${ready} Puedes revisarla y aprobarla o rechazarla desde este enlace:`,
     data.trackingUrl,
     "",
     `Para verla, escribe ${document}.`,

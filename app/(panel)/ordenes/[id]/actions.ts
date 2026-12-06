@@ -17,7 +17,9 @@ import {
   orderNoteSchema,
   orderRevertSchema,
   orderTransferSchema,
+  staExternalQuoteSchema,
   staReturnSchema,
+  staUserFaultSchema,
   staShipmentSchema,
   warrantyPurchaseSchema,
 } from "@/lib/schemas/order";
@@ -29,6 +31,7 @@ import {
   assignTechnician,
   deliverOrder,
   editOrderDetails,
+  registerStaExternalQuote,
   registerStaReturn,
   registerStaShipment,
   registerWarrantyPurchase,
@@ -236,9 +239,14 @@ export async function registerStaReturnAction(
   const user = await getCurrentUser();
   if (!user) return fail(SESSION_EXPIRED);
 
-  const parsed = staReturnSchema.safeParse({
-    resolution: text(formData, "resolution"),
+  const resolution = text(formData, "resolution");
+  // "Falla de usuario" cobra la gestión que fija el STA.
+  const parsed = (
+    resolution === "USER_FAULT" ? staUserFaultSchema : staReturnSchema
+  ).safeParse({
+    resolution,
     returnedAt: text(formData, "returnedAt"),
+    managementFee: text(formData, "managementFee"),
   });
   if (!parsed.success) return failFromZod(parsed.error);
 
@@ -248,6 +256,35 @@ export async function registerStaReturnAction(
   } catch (error) {
     console.error(
       `[registerStaReturnAction] error inesperado (usuario ${user.id}):`,
+      error instanceof Error ? error.name : "desconocido",
+    );
+    return fail(UNEXPECTED_ERROR);
+  }
+  refresh();
+  return { ok: true, data: null };
+}
+
+/** Registra la cotización externa de la marca (HU-28). */
+export async function registerStaExternalQuoteAction(
+  orderId: string,
+  _previous: ActionResult<null> | null,
+  formData: FormData,
+): Promise<ActionResult<null>> {
+  const user = await getCurrentUser();
+  if (!user) return fail(SESSION_EXPIRED);
+
+  const parsed = staExternalQuoteSchema.safeParse({
+    amount: text(formData, "amount"),
+    managementFee: text(formData, "managementFee"),
+  });
+  if (!parsed.success) return failFromZod(parsed.error);
+
+  try {
+    const result = await registerStaExternalQuote(user, orderId, parsed.data);
+    if (!result.ok) return result;
+  } catch (error) {
+    console.error(
+      `[registerStaExternalQuoteAction] error inesperado (usuario ${user.id}):`,
       error instanceof Error ? error.name : "desconocido",
     );
     return fail(UNEXPECTED_ERROR);

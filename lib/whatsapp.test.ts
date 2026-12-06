@@ -67,3 +67,14 @@ describe("quoteReadyMessage (HU-26)", () => {
     expect(quoteReadyMessage(base)).not.toMatch(/S\/|\d+\.\d{2}/);
   });
 });
+
+describe("quoteReadyMessage con la cotización de la marca (HU-28)", () => {
+  it("dice que la marca envió la cotización, sin montos", () => {
+    const message = quoteReadyMessage({ ...base, fromBrand: true });
+    expect(message).toContain(
+      "La marca revisó tu laptop Lenovo IdeaPad 3 (orden TRU-000123) y envió la cotización de la reparación.",
+    );
+    expect(message.split("\n")).toContain(base.trackingUrl);
+    expect(message).not.toMatch(/S\/|\d+\.\d{2}/);
+  });
+});
