@@ -25,6 +25,10 @@ const quoteRepo = vi.hoisted(() => ({
 vi.mock("@/repositories/order-repository", () => orderRepo);
 vi.mock("@/repositories/rate-limit-repository", () => rateLimit);
 vi.mock("@/repositories/quote-repository", () => quoteRepo);
+const workSettlement = vi.hoisted(() => ({
+  getAmountDueForTracking: vi.fn(),
+}));
+vi.mock("@/services/work-settlement", () => workSettlement);
 
 const {
   ACCESS_EXPIRED,
@@ -156,10 +160,28 @@ describe("getTrackingView (HU-20)", () => {
         quote: null,
         quotePreparing: false,
         brandQuote: null,
+        amountDueCents: null,
       },
     });
+    // En proceso todavía no hay monto a pagar (HU-32).
+    expect(workSettlement.getAmountDueForTracking).not.toHaveBeenCalled();
     // Criterio 5: nunca viaja el documento del titular.
     expect(JSON.stringify(view)).not.toContain("12345678");
+  });
+
+  it("listo para recojo muestra el monto a pagar (HU-32, criterio 5)", async () => {
+    orderRepo.findOrderByTrackingToken.mockResolvedValue(
+      storedOrder({ status: "LISTO_PARA_ENTREGA" }),
+    );
+    workSettlement.getAmountDueForTracking.mockResolvedValue(33000);
+    const view = await getTrackingView(
+      TOKEN,
+      createTrackingAccess(TOKEN, SECRET),
+    );
+    if (view.status !== "ok") throw new Error("se esperaba ok");
+    expect(view.order.status).toBe("READY");
+    expect(view.order.amountDueCents).toBe(33000);
+    expect(workSettlement.getAmountDueForTracking).toHaveBeenCalledWith("o1");
   });
 
   it("en la marca sin fecha de envío: “Preparando envío…”", async () => {

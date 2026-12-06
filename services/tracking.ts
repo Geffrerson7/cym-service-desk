@@ -36,6 +36,7 @@ import {
 import { resolveTransition } from "@/services/order-state-machine";
 import { type QuoteView, toQuoteView } from "@/services/quotes";
 import { getGlobalTariffs } from "@/services/settings";
+import { getAmountDueForTracking } from "@/services/work-settlement";
 import {
   calculateSettlement,
   resolveOrderTariffs,
@@ -122,6 +123,11 @@ export type PublicOrder = {
   quotePreparing: boolean;
   /** Cotización externa de la marca (HU-28); null si no hay. */
   brandQuote: PublicBrandQuote | null;
+  /**
+   * Total a pagar al recoger (HU-32, criterio 5): solo en "Listo para recojo"
+   * y si la cotización de la marca no lo muestra ya. null si no aplica.
+   */
+  amountDueCents: number | null;
 };
 
 export type TrackingView =
@@ -160,6 +166,13 @@ export async function getTrackingView(
       ? toQuoteView(stored)
       : null;
 
+  const status = publicStatusOf(order.status);
+  const brandQuote = await toPublicBrandQuote(order);
+  const amountDueCents =
+    status === "READY" && !brandQuote
+      ? await getAmountDueForTracking(order.id)
+      : null;
+
   const equipment = [order.equipmentType.name, order.brand, order.model]
     .map((part) => part?.trim())
     .filter(Boolean)
@@ -171,7 +184,7 @@ export async function getTrackingView(
       number: order.number,
       equipment,
       receivedOn: formatPlainDate(toLimaPlainDate(order.receivedAt)),
-      status: publicStatusOf(order.status),
+      status,
       statusNote:
         order.status === "ENVIADO_A_STA"
           ? order.staSentAt
@@ -188,7 +201,8 @@ export async function getTrackingView(
       },
       quote: visibleQuote ? toPublicQuote(visibleQuote, waiting) : null,
       quotePreparing: waiting && !(stored && stored.response === "PENDING"),
-      brandQuote: await toPublicBrandQuote(order),
+      brandQuote,
+      amountDueCents,
     },
   };
 }
