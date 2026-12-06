@@ -154,6 +154,18 @@ export function ReceiptIcon({ className }: IconProps) {
   );
 }
 
+/** Registrar entrega (paquete) */
+export function PackageIcon({ className }: IconProps) {
+  return (
+    <svg className={className} {...svgProps}>
+      <path d="M12 3 3 7.5v9L12 21l9-4.5v-9Z" />
+      <path d="M3 7.5 12 12l9-4.5" />
+      <path d="M12 12v9" />
+      <path d="m7.5 5.25 9 4.5" />
+    </svg>
+  );
+}
+
 /** Aprobar (check) */
 export function CheckIcon({ className }: IconProps) {
   return (
