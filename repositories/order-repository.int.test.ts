@@ -111,6 +111,7 @@ suite("order-repository (Postgres)", async () => {
     const where = { branchId: ids.branch };
     await prisma.orderEvent.deleteMany({ where: { order: where } });
     await prisma.orderPhoto.deleteMany({ where: { order: where } });
+    await prisma.settlementItem.deleteMany({ where: { order: where } });
     await prisma.serviceOrder.deleteMany({ where });
     await prisma.customer.deleteMany({
       where: { documentNumber: { in: documents } },
@@ -543,6 +544,7 @@ suite("order-repository (Postgres)", async () => {
       fromStatus: "EN_DIAGNOSTICO" as const,
       toStatus: "INGRESADO" as const,
       cleanup: { technicianId: null },
+      clearSettlement: false,
       detail: "Motivo: prueba",
     };
     await expect(repo.revertOrderStatus(revert)).resolves.toBe(true);
@@ -723,6 +725,101 @@ suite("order-repository (Postgres)", async () => {
         detail: "Falla de usuario. Retorno el 10/12/2026.",
       }),
     ]);
+  });
+
+  it("registra la liquidación al terminar, un solo descarte y la borra al deshacer (HU-31)", async () => {
+    const settlement = await import("@/repositories/settlement-repository");
+    const order = await repo.createServiceOrder(newOrder(randomDni()));
+    await prisma.serviceOrder.update({
+      where: { id: order.id },
+      data: { status: "EN_REPARACION", technicianId: ids.technician },
+    });
+    const finish = {
+      orderId: order.id,
+      actorId: ids.technician,
+      fromStatus: "EN_REPARACION" as const,
+      toStatus: "LISTO_PARA_ENTREGA" as const,
+      lines: [
+        {
+          type: "SERVICE" as const,
+          description: "Limpieza interna",
+          price: "40.00",
+          quoteOptionId: null,
+        },
+        {
+          type: "PART" as const,
+          description: "Pasta térmica",
+          price: "0.00",
+          quoteOptionId: null,
+        },
+      ],
+      statusDetail: "Trabajo terminado: limpieza.",
+      settlementDetail: "Liquidación registrada.",
+    };
+    // Otro técnico no puede.
+    await expect(
+      settlement.finishWork({ ...finish, actorId: ids.admin }),
+    ).resolves.toBe(false);
+    await expect(settlement.finishWork(finish)).resolves.toBe(true);
+    // Ya no está en reparación: la segunda vez no se aplica.
+    await expect(settlement.finishWork(finish)).resolves.toBe(false);
+
+    const stored = await settlement.findOrderForSettlement(order.id);
+    expect(stored?.status).toBe("LISTO_PARA_ENTREGA");
+    expect(
+      stored?.settlementItems.map((item) => [
+        item.type,
+        item.description,
+        item.price.toFixed(2),
+        item.createdBy.name,
+      ]),
+    ).toEqual([
+      ["SERVICE", "Limpieza interna", "40.00", "Técnico Prueba"],
+      ["PART", "Pasta térmica", "0.00", "Técnico Prueba"],
+    ]);
+    const types = await prisma.orderEvent.findMany({
+      where: { orderId: order.id },
+      orderBy: { createdAt: "asc" },
+      select: { type: true, actorId: true },
+    });
+    expect(types.slice(-2)).toEqual([
+      { type: "STATUS_CHANGED", actorId: ids.technician },
+      { type: "SETTLEMENT_RECORDED", actorId: ids.technician },
+    ]);
+
+    // Dos descartes a la vez: queda una sola línea de descarte.
+    const discard = (description: string) =>
+      settlement.saveDiscardWork({
+        orderId: order.id,
+        actorId: ids.technician,
+        expectedStatus: "LISTO_PARA_ENTREGA",
+        discard: { description, price: "50.00" },
+        detail: description,
+      });
+    await expect(
+      Promise.all([discard("Prueba A"), discard("Prueba B")]),
+    ).resolves.toEqual([true, true]);
+    await expect(
+      prisma.settlementItem.count({
+        where: { orderId: order.id, type: "DISCARD" },
+      }),
+    ).resolves.toBe(1);
+
+    // Deshacer el paso a Listo para entrega borra toda la liquidación.
+    await expect(
+      repo.revertOrderStatus({
+        orderId: order.id,
+        actorId: ids.admin,
+        fromStatus: "LISTO_PARA_ENTREGA",
+        toStatus: "EN_REPARACION",
+        cleanup: {},
+        clearSettlement: true,
+        detail: "Motivo: prueba",
+      }),
+    ).resolves.toBe(true);
+    await expect(
+      prisma.settlementItem.count({ where: { orderId: order.id } }),
+    ).resolves.toBe(0);
   });
 
   it("registra un solo reingreso aunque lleguen dos a la vez, vinculado y con prioridad (HU-30)", async () => {

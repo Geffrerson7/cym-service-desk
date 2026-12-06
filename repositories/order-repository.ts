@@ -1187,6 +1187,8 @@ export function revertOrderStatus(data: {
   fromStatus: OrderStatus;
   toStatus: OrderStatus;
   cleanup: Prisma.ServiceOrderUncheckedUpdateManyInput;
+  /** Borra las líneas de la liquidación (HU-31). */
+  clearSettlement: boolean;
   detail: string;
 }): Promise<boolean> {
   return prisma.$transaction(async (tx) => {
@@ -1195,6 +1197,10 @@ export function revertOrderStatus(data: {
       data: { ...data.cleanup, status: data.toStatus },
     });
     if (count === 0) return false;
+
+    if (data.clearSettlement) {
+      await tx.settlementItem.deleteMany({ where: { orderId: data.orderId } });
+    }
 
     await tx.orderEvent.create({
       data: {

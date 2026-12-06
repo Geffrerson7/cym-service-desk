@@ -82,7 +82,12 @@ import {
 } from "@/services/order-state-machine";
 import { findOfficialName } from "@/services/decolecta";
 import { getGlobalTariffs } from "@/services/settings";
-import { previousStatus, revertCleanup } from "@/services/status-revert";
+import {
+  clearsSettlement,
+  previousStatus,
+  revertCleanup,
+  revertEffect,
+} from "@/services/status-revert";
 import {
   decideWarrantyIntake,
   evaluateProductWarranty,
@@ -867,7 +872,7 @@ export async function getOrderDetail(
       deliveredAt: order.deliveredAt,
       revert:
         revertVisible && revertTo
-          ? { to: revertTo, effect: revertCleanup(revertTo).effect }
+          ? { to: revertTo, effect: revertEffect(order.status, revertTo) }
           : null,
       warranty: warrantySummary(order),
       staShipment:
@@ -1130,6 +1135,7 @@ export const INVALID_TRANSITION =
 const DEDICATED_FLOW_ACTIONS: ReadonlySet<TransitionAction> = new Set([
   "ASSIGN_TECHNICIAN", // técnico de la misma sucursal (HU-10)
   "DELIVER", // verificación de accesorios (HU-15)
+  "FINISH_WORK", // liquidación de lo ejecutado (HU-31)
   "WARRANTY_VALID", // datos de compra y vigencia (HU-16)
   "WARRANTY_EXPIRED",
   "STA_WARRANTY_APPROVED", // respuesta de la marca y fecha de retorno (HU-19)
@@ -1926,7 +1932,8 @@ export async function revertOrderStatus(
     fromStatus: order.status,
     toStatus: target,
     cleanup: cleanup.data,
-    detail: [`Motivo: ${input.reason}`, cleanup.effect]
+    clearSettlement: clearsSettlement(order.status),
+    detail: [`Motivo: ${input.reason}`, revertEffect(order.status, target)]
       .filter(Boolean)
       .join("\n"),
   });
