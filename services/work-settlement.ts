@@ -18,6 +18,7 @@ import * as settlementRepository from "@/repositories/settlement-repository";
 import type { SessionUser } from "@/services/auth";
 import {
   canViewOrder,
+  checkOrderAdminMutation,
   DEMO_READ_ONLY,
   FORBIDDEN,
 } from "@/services/authorization";
@@ -230,9 +231,11 @@ export async function finishWork(
 
 /**
  * Registra, corrige o quita (input null) el trabajo de descarte (HU-31,
- * criterio 3): solo el técnico asignado, en una orden sin solución o con la
- * cotización rechazada que todavía no se entrega. Es una sola línea con
- * precio mayor a S/ 0; cada cambio queda en el historial.
+ * criterio 3), en una orden sin solución o con la cotización rechazada que
+ * todavía no se entrega. Lo hace el ADMIN_SUCURSAL de la sucursal de la orden
+ * o el ADMIN_GENERAL (decisión del cliente posterior a docs/: así el total
+ * que cobra la caja no cambia por otra persona mientras entrega); DEMO nunca.
+ * Es una sola línea con precio mayor a S/ 0; cada cambio queda en el historial.
  */
 export async function saveDiscardWork(
   user: SessionUser,
@@ -241,7 +244,7 @@ export async function saveDiscardWork(
 ): Promise<ActionResult<null>> {
   const order = await settlementRepository.findOrderForSettlement(orderId);
   if (!order) return fail(ORDER_NOT_FOUND);
-  const denied = checkAssignedTechnician(user, order);
+  const denied = checkOrderAdminMutation(user, order.branchId);
   if (denied) return fail(denied);
   if (!acceptsDiscard(order)) return fail(DISCARD_NOT_ALLOWED);
 
@@ -302,7 +305,8 @@ export type OrderSettlementView = {
   }[];
   /** Trabajo de descarte para precargar la corrección; null si no hay. */
   discard: { description: string; price: string } | null;
-  /** Registrar o corregir el descarte: el técnico asignado. */
+  /** Registrar o corregir el descarte: los administradores (DEMO lo ve deshabilitado). */
+  showDiscard: boolean;
   canEditDiscard: boolean;
 };
 
@@ -317,9 +321,11 @@ export async function getOrderSettlement(
   const order = await settlementRepository.findOrderForSettlement(orderId);
   if (!order || !canViewOrder(user, order)) return null;
 
-  const canEditDiscard =
-    acceptsDiscard(order) && checkAssignedTechnician(user, order) === null;
-  if (order.settlementItems.length === 0 && !canEditDiscard) return null;
+  const canMutate = checkOrderAdminMutation(user, order.branchId) === null;
+  const showDiscard =
+    acceptsDiscard(order) && (canMutate || user.role === "DEMO");
+  const canEditDiscard = acceptsDiscard(order) && canMutate;
+  if (order.settlementItems.length === 0 && !showDiscard) return null;
 
   const discard = order.settlementItems.find((item) => item.type === "DISCARD");
   return {
@@ -337,6 +343,7 @@ export async function getOrderSettlement(
           price: centsToDecimalString(decimalToCents(discard.price)),
         }
       : null,
+    showDiscard,
     canEditDiscard,
   };
 }

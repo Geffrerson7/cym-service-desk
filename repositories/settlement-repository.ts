@@ -136,9 +136,8 @@ export function finishWork(data: {
 
 /**
  * Registra, corrige o quita el trabajo de descarte (HU-31, criterio 3), solo
- * si la orden sigue en el estado esperado con el mismo técnico. Es una sola
- * línea: reemplaza la anterior. El cambio queda en el historial. false si la
- * orden cambió.
+ * si la orden sigue en el estado esperado. Es una sola línea: reemplaza la
+ * anterior. El cambio queda en el historial. false si la orden cambió.
  */
 export function saveDiscardWork(data: {
   orderId: string;
@@ -150,11 +149,7 @@ export function saveDiscardWork(data: {
   return prisma.$transaction(async (tx) => {
     // El UPDATE bloquea la fila: dos correcciones a la vez no dejan dos líneas.
     const { count } = await tx.serviceOrder.updateMany({
-      where: {
-        id: data.orderId,
-        status: data.expectedStatus,
-        technicianId: data.actorId,
-      },
+      where: { id: data.orderId, status: data.expectedStatus },
       data: { updatedAt: new Date() },
     });
     if (count === 0) return false;

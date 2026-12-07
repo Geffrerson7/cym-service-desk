@@ -791,7 +791,7 @@ suite("order-repository (Postgres)", async () => {
     const discard = (description: string) =>
       settlement.saveDiscardWork({
         orderId: order.id,
-        actorId: ids.technician,
+        actorId: ids.admin,
         expectedStatus: "LISTO_PARA_ENTREGA",
         discard: { description, price: "50.00" },
         detail: description,

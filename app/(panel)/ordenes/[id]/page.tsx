@@ -721,15 +721,16 @@ function SettlementPanel({
         </ul>
       ) : (
         <p className="text-sm text-fg-muted">
-          Si hiciste un trabajo para descartar la falla, regístralo: se cobra
-          solo ese trabajo en lugar del diagnóstico.
+          Si el técnico hizo un trabajo para descartar la falla, regístralo: se
+          cobra solo ese trabajo en lugar del diagnóstico.
         </p>
       )}
-      {settlement.canEditDiscard ? (
+      {settlement.showDiscard ? (
         <DiscardWorkButtons
           orderId={orderId}
           orderNumber={orderNumber}
           current={settlement.discard}
+          disabled={!settlement.canEditDiscard}
         />
       ) : null}
     </Panel>

@@ -17,19 +17,22 @@ import { discardWorkSchema } from "@/lib/schemas/settlement";
 import { removeDiscardWorkAction, saveDiscardWorkAction } from "./actions";
 
 /**
- * Trabajo de descarte (HU-31, criterio 3): el técnico asignado lo registra,
- * corrige o quita en una orden sin solución o con la cotización rechazada,
- * mientras no se entregue. Es una sola línea con precio mayor a S/ 0.
+ * Trabajo de descarte (HU-31, criterio 3): el administrador de la sucursal o
+ * el ADMIN_GENERAL lo registra, corrige o quita en una orden sin solución o
+ * con la cotización rechazada, mientras no se entregue. Es una sola línea con
+ * precio mayor a S/ 0.
  */
 export function DiscardWorkButtons({
   orderId,
   orderNumber,
   current,
+  disabled = false,
 }: {
   orderId: string;
   orderNumber: string;
   /** Trabajo de descarte registrado, para corregirlo; null si no hay. */
   current: { description: string; price: string } | null;
+  disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const toast = useToast();
@@ -39,6 +42,7 @@ export function DiscardWorkButtons({
     <div className="flex flex-wrap gap-3">
       <Button
         variant={current ? "secondary" : "primary"}
+        disabled={disabled}
         onClick={() => setOpen(true)}
       >
         {current ? (
@@ -60,13 +64,14 @@ export function DiscardWorkButtons({
           confirmLabel="Sí, quitar"
           confirmVariant="danger"
           successMessage={`Se quitó el trabajo de descarte de la orden ${orderNumber}.`}
+          disabled={disabled}
         />
       ) : null}
       <Dialog
         open={open}
         onClose={close}
         title={`Trabajo de descarte · ${orderNumber}`}
-        description="El trabajo que hiciste para descartar la falla. Si lo registras, se cobra solo ese trabajo y el diagnóstico queda en S/ 0."
+        description="El trabajo que hizo el técnico para descartar la falla. Si lo registras, se cobra solo ese trabajo y el diagnóstico queda en S/ 0."
       >
         <DiscardWorkForm
           orderId={orderId}
