@@ -1,15 +1,22 @@
 import type { Metadata } from "next";
+import Form from "next/form";
+import Link from "next/link";
 import { Suspense } from "react";
 
+import { SearchIcon, XIcon } from "@/components/icons/action-icons";
 import { ConfirmActionButton } from "@/components/panel/confirm-action-button";
 import { NoAccess } from "@/components/panel/no-access";
 import { Breadcrumbs } from "@/components/ui/breadcrumbs";
 import { StatusPill } from "@/components/panel/status-pill";
+import { buttonClassName } from "@/components/ui/button";
+import { FormSubmitButton } from "@/components/ui/form-submit-button";
+import { Input } from "@/components/ui/input";
 import { Pagination } from "@/components/ui/pagination";
 import { Table, TBody, Td, Th, THead } from "@/components/ui/table";
 import { HOME_CRUMB, SETTINGS_CRUMB } from "@/lib/breadcrumbs";
 import { parsePageParam } from "@/lib/pagination";
 import { formatSchedule } from "@/lib/schedule";
+import { branchFiltersSchema } from "@/lib/schemas/branch";
 import { requireUser } from "@/services/auth";
 import { type BranchListItem, listBranches } from "@/services/branches";
 
@@ -34,7 +41,12 @@ async function Branches({
   searchParams: PageProps<"/configuracion/sucursales">["searchParams"];
 }) {
   const [params, user] = await Promise.all([searchParams, requireUser()]);
-  const result = await listBranches(user, parsePageParam(params.pagina));
+  const filters = branchFiltersSchema.parse({ query: params.buscar });
+  const result = await listBranches(
+    user,
+    parsePageParam(params.pagina),
+    filters.query,
+  );
   if (!result) return <NoAccess />;
   const branches = result.items;
   const readOnly = user.role === "DEMO";
@@ -52,12 +64,58 @@ async function Branches({
         />
       </div>
 
+      <Form
+        // key: con "Limpiar" el formulario se vuelve a montar y el campo toma
+        // el valor de la URL.
+        key={filters.query ?? ""}
+        action="/configuracion/sucursales"
+        className="grid gap-3 rounded-xl border border-line bg-card p-4 sm:grid-cols-[1fr_auto] sm:items-end"
+      >
+        <Input
+          id="buscar"
+          name="buscar"
+          type="search"
+          label="Buscar"
+          placeholder="Nombre de la sucursal"
+          defaultValue={filters.query ?? ""}
+          maxLength={80}
+        />
+        <div className="flex gap-2">
+          <FormSubmitButton pendingLabel="Buscando…">
+            <SearchIcon className="size-4" />
+            Buscar
+          </FormSubmitButton>
+          {filters.query ? (
+            <Link
+              href="/configuracion/sucursales"
+              className={buttonClassName("ghost")}
+            >
+              <XIcon className="size-4" />
+              Limpiar
+            </Link>
+          ) : null}
+        </div>
+      </Form>
+
       {branches.length === 0 ? (
         <section className="rounded-2xl border border-line bg-card p-6 text-center">
-          <p className="font-medium text-fg">Aún no hay sucursales.</p>
-          <p className="mt-1 text-sm text-fg-muted">
-            Registra la primera con el botón “Nueva sucursal”.
-          </p>
+          {filters.query ? (
+            <>
+              <p className="font-medium text-fg">
+                Ninguna sucursal coincide con “{filters.query}”.
+              </p>
+              <p className="mt-1 text-sm text-fg-muted">
+                Revisa el nombre o pulsa “Limpiar” para ver todas.
+              </p>
+            </>
+          ) : (
+            <>
+              <p className="font-medium text-fg">Aún no hay sucursales.</p>
+              <p className="mt-1 text-sm text-fg-muted">
+                Registra la primera con el botón “Nueva sucursal”.
+              </p>
+            </>
+          )}
         </section>
       ) : (
         <>
@@ -139,6 +197,7 @@ async function Branches({
           <Pagination
             pagination={result.pagination}
             basePath="/configuracion/sucursales"
+            params={{ buscar: filters.query }}
             itemsLabel="sucursales"
           />
         </>
