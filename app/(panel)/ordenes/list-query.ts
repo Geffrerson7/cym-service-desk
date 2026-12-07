@@ -52,3 +52,15 @@ export function backToListHref(volver: string | string[] | undefined): string {
   const query = kept.toString();
   return query ? `/ordenes?${query}` : "/ordenes";
 }
+
+/** Pestaña "Borradores" de Órdenes (borradores de orden nueva y de reingreso). */
+export const DRAFTS_TAB_HREF = "/ordenes?pestana=borradores";
+
+/** Pestaña activa de Órdenes: el listado o los borradores. */
+export type OrdersTab = "ordenes" | "borradores";
+
+export function parseOrdersTab(
+  value: string | string[] | undefined,
+): OrdersTab {
+  return value === "borradores" ? "borradores" : "ordenes";
+}

@@ -4,6 +4,8 @@ import type { OrderStatus } from "@/generated/prisma/enums";
 import { isValidRuc } from "@/lib/customer-document";
 import { publicStatusOf } from "@/lib/order-status";
 
+import { newOrderDraftSchema } from "@/lib/schemas/order-draft";
+
 import { buildDemoPlan, DEMO_TARIFFS, rucWithCheckDigit } from "./demo-data";
 
 // Lunes 7 de diciembre de 2026, 10:00 en Lima.
@@ -221,5 +223,22 @@ describe("plan demo: coherencia con las reglas de la aplicación", () => {
     expect(publicStatusOf(order("esperandoMarca").status)).toBe(
       "WAITING_APPROVAL",
     );
+  });
+});
+
+describe("plan demo: borradores de orden (pestaña Borradores)", () => {
+  it("tiene borradores válidos, vigentes y de administradores de su sucursal", () => {
+    expect(plan.formDrafts.length).toBeGreaterThan(0);
+    for (const draft of plan.formDrafts) {
+      expect(newOrderDraftSchema.safeParse(draft.values).success).toBe(true);
+      const age = NOW.getTime() - draft.updatedAt.getTime();
+      expect(age).toBeGreaterThanOrEqual(0);
+      expect(age).toBeLessThan(7 * 24 * 60 * 60 * 1000);
+      const author = plan.staff.find(
+        (member) => member.key === draft.createdByKey,
+      );
+      expect(author?.role).toBe("ADMIN_SUCURSAL");
+      expect(author?.branchKey).toBe(draft.branchKey);
+    }
   });
 });

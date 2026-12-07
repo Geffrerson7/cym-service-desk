@@ -168,6 +168,23 @@ export type DemoPlan = {
   customers: DemoCustomer[];
   orders: DemoOrder[];
   tariffsChange: { actorKey: string; detail: string; createdAt: Date };
+  /** Borradores del formulario de orden nueva (pestaña Órdenes › Borradores). */
+  formDrafts: DemoFormDraft[];
+};
+
+/** Borrador de orden nueva a medias (sin fotos, sin número). */
+export type DemoFormDraft = {
+  key: string;
+  branchKey: DemoBranchKey;
+  createdByKey: string;
+  /** Tipo de equipo por nombre; el seed pone su id en los valores. */
+  equipmentType: EquipmentTypeName | null;
+  /** Valores del formulario, en el formato de lib/schemas/order-draft.ts. */
+  values: Record<string, string | boolean | string[]>;
+  customerName: string | null;
+  documentNumber: string | null;
+  equipment: string | null;
+  updatedAt: Date;
 };
 
 // ── Datos fijos ────────────────────────────────────────────────
@@ -1934,6 +1951,47 @@ function finalizePlan(drafts: OrderDraft[], ago: Clock): DemoPlan {
       detail: `Tarifa mínima de diagnóstico: de S/ 0.00 a ${formatPEN(DEMO_TARIFFS.minDiagnosisFeeCents)}. / Monto de gestión: de S/ 0.00 a ${formatPEN(DEMO_TARIFFS.managementFeeCents)}.`,
       createdAt: ago(60),
     },
+    // Recientes, para que sigan vigentes (vencen a los 7 días sin cambios).
+    formDrafts: [
+      {
+        key: "borrador1",
+        branchKey: "CEN",
+        createdByKey: "adminCEN",
+        equipmentType: "Laptop",
+        values: {
+          type: "SERVICE",
+          documentType: "DNI",
+          documentNumber: "10000010",
+          name: "Daniel Navarro Pinto",
+          whatsapp: "900100010",
+          brand: "Lenovo",
+          model: "IdeaPad 5",
+          reportedFault: "La pantalla parpadea al mover la tapa.",
+          accessories: ["CHARGER"],
+        },
+        customerName: "Daniel Navarro Pinto",
+        documentNumber: "10000010",
+        equipment: "Laptop · Lenovo · IdeaPad 5",
+        updatedAt: ago(0, 3),
+      },
+      {
+        key: "borrador2",
+        branchKey: "NOR",
+        createdByKey: "adminNOR",
+        equipmentType: "Impresora",
+        values: {
+          type: "WARRANTY",
+          documentType: "RUC",
+          documentNumber: rucWithCheckDigit("2060000002"),
+          brand: "Epson",
+          reportedFault: "Mancha las hojas. El cliente traerá la boleta.",
+        },
+        customerName: null,
+        documentNumber: rucWithCheckDigit("2060000002"),
+        equipment: "Impresora · Epson",
+        updatedAt: ago(1, 5),
+      },
+    ],
   };
 }
 

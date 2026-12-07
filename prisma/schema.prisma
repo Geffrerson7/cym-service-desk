@@ -122,6 +122,12 @@ enum PaymentMethod {
   TRANSFER // Transferencia
 }
 
+/// Formulario del que viene un borrador de orden.
+enum OrderDraftKind {
+  NEW_ORDER // Nueva orden de servicio
+  REENTRY // Reingreso de una orden entregada (HU-30)
+}
+
 /// Tipos de entrada del historial de la orden (auditoría).
 enum OrderEventType {
   CREATED
@@ -190,6 +196,8 @@ model User {
   settlementItems SettlementItem[]
   paymentsTaken   ServiceOrder[]   @relation("OrderPaymentTaker")
   settingsChanges SettingsChange[]
+  draftsCreated   OrderDraft[]     @relation("DraftCreator")
+  draftsUpdated   OrderDraft[]     @relation("DraftEditor")
 
   @@index([branchId, role, isActive])
   @@map("user")
@@ -280,6 +288,7 @@ model Branch {
   paymentsTaken ServiceOrder[] @relation("OrderPaymentBranch")
   transfersFrom OrderEvent[]   @relation("EventFromBranch")
   transfersTo   OrderEvent[]   @relation("EventToBranch")
+  orderDrafts   OrderDraft[]
 
   @@map("branch")
 }
@@ -410,6 +419,7 @@ model ServiceOrder {
 
   photos          OrderPhoto[]
   events          OrderEvent[]
+  reentryDrafts   OrderDraft[]
   quotes          Quote[]
   settlementItems SettlementItem[]
 
@@ -456,6 +466,38 @@ model OrderEvent {
 
   @@index([orderId, createdAt])
   @@map("order_event")
+}
+
+/// Borrador del formulario de orden nueva o de reingreso (decisión del cliente
+/// posterior a docs/). No es una orden: no tiene número ni enlace de
+/// seguimiento. Sin fotos. Vence a los 7 días sin cambios. Lo ven los
+/// administradores de su sucursal y el ADMIN_GENERAL.
+model OrderDraft {
+  id              String         @id @default(cuid())
+  kind            OrderDraftKind
+  /// Sucursal elegida; null si el ADMIN_GENERAL aún no la eligió.
+  branchId        String?
+  /// Reingreso: la orden entregada de la que viene.
+  originalOrderId String?
+  createdById     String
+  updatedById     String
+  /// Valores del formulario (validados con Zod al guardar), sin fotos.
+  data            Json
+  /// Resumen para el listado (se recalcula al guardar).
+  customerName    String?
+  documentNumber  String?        @db.VarChar(11)
+  equipment       String?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  branch        Branch?       @relation(fields: [branchId], references: [id])
+  originalOrder ServiceOrder? @relation(fields: [originalOrderId], references: [id])
+  createdBy     User          @relation("DraftCreator", fields: [createdById], references: [id])
+  updatedBy     User          @relation("DraftEditor", fields: [updatedById], references: [id])
+
+  @@index([branchId, updatedAt])
+  @@index([updatedAt])
+  @@map("order_draft")
 }
 
 // ─────────────────────────────────────────────────────────────

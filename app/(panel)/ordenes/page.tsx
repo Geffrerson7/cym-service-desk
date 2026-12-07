@@ -36,16 +36,32 @@ import {
 } from "@/lib/schemas/order";
 import { requireUser, type SessionUser } from "@/services/auth";
 import { listBranchOptions } from "@/services/branches";
+import { Alert } from "@/components/ui/alert";
+import { DEMO_READ_ONLY } from "@/services/authorization";
+import {
+  countOrderDrafts,
+  DRAFT_NOT_FOUND,
+  getOrderDraftForForm,
+} from "@/services/order-drafts";
 import {
   getOrderFormOptions,
   getTechnicianBoard,
   listOrders,
   type OrderListItem,
+  searchReentryCandidates,
 } from "@/services/orders";
 
+import { DraftsSection } from "./drafts-section";
+import {
+  listQueryParams,
+  type OrdersTab,
+  type OrdersView,
+  parseOrdersTab,
+  parseViewParam,
+} from "./list-query";
 import { NewOrderButton } from "./new-order-button";
-import { ReentryButton } from "./reentry-button";
-import { listQueryParams, type OrdersView, parseViewParam } from "./list-query";
+import type { NewOrderDraft } from "./order-form";
+import { ReentryButton, type ReentryDraft } from "./reentry-button";
 import { TechnicianBoard } from "./technician-board";
 
 export const metadata: Metadata = { title: "Órdenes" };
@@ -80,6 +96,16 @@ async function Orders({
   ]);
 
   const isTechnician = user.role === "TECNICO";
+  // Pestañas "Órdenes" y "Borradores": solo quien registra órdenes (y DEMO).
+  const tab: OrdersTab = formOptions
+    ? parseOrdersTab(params.pestana)
+    : "ordenes";
+  const [draftCount, openDraft] = await Promise.all([
+    formOptions ? countOrderDrafts(user) : null,
+    tab === "borradores" && typeof params.borrador === "string"
+      ? loadDraftToContinue(user, params.borrador)
+      : null,
+  ]);
   // HU-14: "Mis órdenes" del técnico abre en el tablero; los administradores
   // mantienen su listado.
   const view: OrdersView = isTechnician
@@ -110,13 +136,17 @@ async function Orders({
         {formOptions ? (
           <div className="flex flex-wrap gap-3">
             <ReentryButton
+              key={openDraft?.reentry?.id ?? "reingreso"}
               options={formOptions}
+              draft={openDraft?.reentry ?? undefined}
               disabled={
                 user.role === "DEMO" || formOptions.branches?.length === 0
               }
             />
             <NewOrderButton
+              key={openDraft?.newOrder?.id ?? "nueva"}
               options={formOptions}
+              draft={openDraft?.newOrder ?? undefined}
               disabled={
                 user.role === "DEMO" ||
                 formOptions.equipmentTypes.length === 0 ||
@@ -137,7 +167,20 @@ async function Orders({
         </section>
       ) : null}
 
-      {view === "tablero" ? (
+      {formOptions ? <OrdersTabs active={tab} draftCount={draftCount} /> : null}
+
+      {openDraft?.notice ? (
+        <Alert variant="error">{openDraft.notice}</Alert>
+      ) : null}
+
+      {tab === "borradores" ? (
+        <Suspense
+          key={`borradores:${page}`}
+          fallback={<TableLoading label="Cargando borradores…" />}
+        >
+          <DraftsSection user={user} page={page} />
+        </Suspense>
+      ) : view === "tablero" ? (
         <Suspense fallback={<BoardSkeleton />}>
           <BoardSection user={user} />
         </Suspense>
@@ -594,5 +637,91 @@ function OrdersSkeleton() {
       <div className="h-24 animate-pulse rounded-xl bg-muted" />
       <div className="h-80 animate-pulse rounded-xl bg-muted" />
     </div>
+  );
+}
+
+/**
+ * Borrador que se continúa (?borrador=…): sus datos para abrir el formulario
+ * o, si ya no se puede, el aviso que se muestra en la pestaña.
+ */
+async function loadDraftToContinue(
+  user: SessionUser,
+  draftId: string,
+): Promise<{
+  newOrder?: NewOrderDraft;
+  reentry?: ReentryDraft;
+  notice?: string;
+}> {
+  // La cuenta demo ve los borradores, pero no los continúa.
+  if (user.role === "DEMO") return { notice: DEMO_READ_ONLY };
+  const draft = await getOrderDraftForForm(user, draftId);
+  if (!draft) return { notice: DRAFT_NOT_FOUND };
+  if (draft.kind === "NEW_ORDER") {
+    return { newOrder: { id: draft.id, values: draft.values } };
+  }
+  // El reingreso necesita la orden original tal como está ahora (su plazo
+  // de garantía de servicio pudo cambiar desde que se guardó el borrador).
+  const candidates = await searchReentryCandidates(user, {
+    kind: "number",
+    number: draft.originalNumber,
+  });
+  const original = candidates.ok
+    ? candidates.data.find(
+        (candidate) => candidate.id === draft.originalOrderId,
+      )
+    : undefined;
+  if (!original?.source) {
+    return {
+      notice: `No se puede continuar este borrador: la orden ${draft.originalNumber} ya no admite reingreso. Puedes eliminarlo.`,
+    };
+  }
+  return {
+    reentry: {
+      id: draft.id,
+      values: draft.values,
+      original: { ...original, source: original.source },
+    },
+  };
+}
+
+/** Pestañas "Órdenes" y "Borradores (N)". */
+function OrdersTabs({
+  active,
+  draftCount,
+}: {
+  active: OrdersTab;
+  draftCount: number | null;
+}) {
+  const tabs: { id: OrdersTab; label: string; href: string }[] = [
+    { id: "ordenes", label: "Órdenes", href: "/ordenes" },
+    {
+      id: "borradores",
+      label: draftCount ? `Borradores (${draftCount})` : "Borradores",
+      href: "/ordenes?pestana=borradores",
+    },
+  ];
+  return (
+    <nav aria-label="Secciones de órdenes" className="overflow-x-auto">
+      <ul className="flex min-w-max gap-1 border-b border-line">
+        {tabs.map((tab) => {
+          const selected = tab.id === active;
+          return (
+            <li key={tab.id}>
+              <Link
+                href={tab.href}
+                aria-current={selected ? "page" : undefined}
+                className={`-mb-px inline-flex min-h-11 items-center border-b-2 px-4 text-sm font-medium whitespace-nowrap focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface focus-visible:outline-none ${
+                  selected
+                    ? "border-accent-ink text-fg"
+                    : "border-transparent text-fg-muted hover:text-fg"
+                }`}
+              >
+                {tab.label}
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </nav>
   );
 }

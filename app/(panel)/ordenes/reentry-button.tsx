@@ -30,15 +30,29 @@ import {
   orderReentrySchema,
   orderReentryWithBranchSchema,
 } from "@/lib/schemas/order";
+import type { ReentryDraftValues } from "@/lib/schemas/order-draft";
 import type { OrderFormOptions, ReentryCandidate } from "@/services/orders";
 
-import { createReentryOrderAction, searchReentryAction } from "./actions";
-import { IntakeConditionSection, Section } from "./order-form";
+import {
+  createReentryOrderAction,
+  saveOrderDraftAction,
+  searchReentryAction,
+} from "./actions";
+import { DRAFTS_TAB_HREF } from "./list-query";
+import { DraftFooter, IntakeConditionSection, Section } from "./order-form";
 import type { PickedPhoto } from "./photo-picker";
 
 type Created = { id: string; number: string; withinWarranty: boolean };
-type Selectable = ReentryCandidate & {
+/** Orden entregada que admite el reingreso (con su cliente y equipo). */
+export type Selectable = ReentryCandidate & {
   source: NonNullable<ReentryCandidate["source"]>;
+};
+
+/** Borrador de reingreso que se está continuando (sin fotos). */
+export type ReentryDraft = {
+  id: string;
+  values: ReentryDraftValues;
+  original: Selectable;
 };
 
 /**
@@ -49,18 +63,25 @@ type Selectable = ReentryCandidate & {
  */
 export function ReentryButton({
   options,
+  draft,
   disabled = false,
 }: {
   options: OrderFormOptions;
+  /** Con un borrador, se abre solo, en el formulario y con sus datos. */
+  draft?: ReentryDraft;
   disabled?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
-  const [selected, setSelected] = useState<Selectable | null>(null);
+  const [open, setOpen] = useState(Boolean(draft));
+  const [selected, setSelected] = useState<Selectable | null>(
+    draft?.original ?? null,
+  );
   const toast = useToast();
   const router = useRouter();
   const close = () => {
     setOpen(false);
     setSelected(null);
+    // Quita ?borrador= de la URL para que no se vuelva a abrir.
+    if (draft) router.replace(DRAFTS_TAB_HREF);
   };
 
   return (
@@ -88,12 +109,28 @@ export function ReentryButton({
       >
         {selected ? (
           <ReentryForm
+            key={selected.id}
             options={options}
             original={selected}
+            // El borrador solo aplica a su propia orden original.
+            draft={
+              draft && draft.original.id === selected.id ? draft : undefined
+            }
             onBack={() => setSelected(null)}
             onCancel={close}
+            onDraftSaved={(withPhotos) => {
+              setOpen(false);
+              setSelected(null);
+              toast.success(
+                withPhotos
+                  ? "Borrador guardado, sin las fotos. Está en la pestaña Borradores."
+                  : "Borrador guardado. Está en la pestaña Borradores.",
+              );
+              router.push(DRAFTS_TAB_HREF);
+            }}
             onSuccess={(order) => {
-              close();
+              setOpen(false);
+              setSelected(null);
               toast.success(
                 order.withinWarranty
                   ? `Reingreso ${order.number} registrado con prioridad.`
@@ -260,23 +297,47 @@ type TextField =
 function ReentryForm({
   options,
   original,
+  draft,
   onBack,
   onCancel,
   onSuccess,
+  onDraftSaved,
 }: {
   options: OrderFormOptions;
   original: Selectable;
+  draft?: ReentryDraft;
   onBack: () => void;
   onCancel: () => void;
   onSuccess: (order: Created) => void;
+  onDraftSaved: (withPhotos: boolean) => void;
 }) {
   const within = original.eligibility.kind === "WITHIN";
-  const [values, setValues] = useState<Values>({
-    ...EMPTY,
-    // Es la misma falla: se precarga y se puede precisar.
-    reportedFault: original.source.reportedFault,
-  });
+  const [values, setValues] = useState<Values>(
+    draft
+      ? { ...EMPTY, ...draft.values }
+      : {
+          ...EMPTY,
+          // Es la misma falla: se precarga y se puede precisar.
+          reportedFault: original.source.reportedFault,
+        },
+  );
   const [photos, setPhotos] = useState<PickedPhoto[]>([]);
+  const [isSavingDraft, startSaveDraft] = useTransition();
+  const [draftError, setDraftError] = useState<string | null>(null);
+
+  function saveDraft() {
+    setDraftError(null);
+    startSaveDraft(async () => {
+      const result = await saveOrderDraftAction({
+        kind: "REENTRY",
+        draftId: draft?.id,
+        originalOrderId: original.id,
+        values,
+      });
+      if (result.ok) onDraftSaved(photos.length > 0);
+      else setDraftError(result.error);
+    });
+  }
 
   const [state, formAction, isPending] = useActionState<
     ActionResult<Created> | null,
@@ -333,6 +394,7 @@ function ReentryForm({
 
   return (
     <form action={formAction} className="flex flex-col gap-6" noValidate>
+      {draft ? <input type="hidden" name="draftId" value={draft.id} /> : null}
       {within ? (
         <Alert variant="info">
           Dentro del plazo de garantía de servicio (cubre hasta el{" "}
@@ -417,23 +479,37 @@ function ReentryForm({
       </p>
 
       {state && !state.ok ? <Alert variant="error">{state.error}</Alert> : null}
+      {draftError ? <Alert variant="error">{draftError}</Alert> : null}
 
-      <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-between">
-        <Button variant="ghost" onClick={onBack} disabled={isPending}>
+      <div className="flex flex-col-reverse gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <Button
+          variant="ghost"
+          onClick={onBack}
+          disabled={isPending || isSavingDraft}
+          className="self-start"
+        >
           Elegir otra orden
         </Button>
-        <div className="flex flex-col-reverse gap-3 sm:flex-row">
-          <Button variant="secondary" onClick={onCancel} disabled={isPending}>
-            Cancelar
-          </Button>
-          <Button type="submit" disabled={!isValid} pending={isPending}>
+        <DraftFooter
+          isPending={isPending}
+          isSavingDraft={isSavingDraft}
+          canSaveDraft
+          hasPhotos={photos.length > 0}
+          onSaveDraft={saveDraft}
+          onCancel={onCancel}
+        >
+          <Button
+            type="submit"
+            disabled={!isValid || isSavingDraft}
+            pending={isPending}
+          >
             {isPending
               ? "Guardando…"
               : within
                 ? "Registrar reingreso"
                 : "Registrar orden"}
           </Button>
-        </div>
+        </DraftFooter>
       </div>
     </form>
   );

@@ -14,6 +14,7 @@ import { z } from "zod";
 
 import { PrismaClient } from "../generated/prisma/client";
 import { generateTrackingToken } from "../lib/order-number";
+import { newOrderDraftSchema } from "../lib/schemas/order-draft";
 import { buildDemoPlan, decimal, type DemoPlan } from "./demo-data";
 import { createCredentialUser, upsertEquipmentTypes } from "./seed-base";
 
@@ -174,6 +175,31 @@ async function createDemoData(
           createdAt: plan.tariffsChange.createdAt,
         },
       });
+
+      // Borradores de orden nueva: los valores pasan por el mismo esquema que
+      // usa la aplicación al guardarlos.
+      for (const draft of plan.formDrafts) {
+        const values = newOrderDraftSchema.parse({
+          ...draft.values,
+          equipmentTypeId: draft.equipmentType
+            ? equipmentTypes[draft.equipmentType]
+            : "",
+        });
+        await tx.orderDraft.create({
+          data: {
+            kind: "NEW_ORDER",
+            branchId: branchId(draft.branchKey),
+            createdById: staffId(draft.createdByKey),
+            updatedById: staffId(draft.createdByKey),
+            data: values,
+            customerName: draft.customerName,
+            documentNumber: draft.documentNumber,
+            equipment: draft.equipment,
+            createdAt: draft.updatedAt,
+            updatedAt: draft.updatedAt,
+          },
+        });
+      }
 
       const customerIds = new Map<string, string>();
       for (const customer of plan.customers) {

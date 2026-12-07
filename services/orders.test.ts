@@ -75,6 +75,10 @@ const settings = vi.hoisted(() => ({
   })),
 }));
 vi.mock("@/services/settings", () => settings);
+
+// Borradores de orden: el permiso sobre el borrador lo decide su servicio.
+const drafts = vi.hoisted(() => ({ usableDraftId: vi.fn() }));
+vi.mock("@/services/order-drafts", () => drafts);
 const workSettlement = vi.hoisted(() => ({ getChargesForDelivery: vi.fn() }));
 vi.mock("@/services/work-settlement", () => workSettlement);
 
@@ -190,6 +194,29 @@ beforeEach(() => {
   media.uploadImage.mockImplementation(
     async () => `cym/evidence/${media.uploadImage.mock.calls.length}`,
   );
+});
+
+describe("createOrder desde un borrador", () => {
+  it("pasa el borrador a la transacción para eliminarlo junto con la orden", async () => {
+    drafts.usableDraftId.mockResolvedValue("d1");
+    await createOrder(branchAdmin, input, [], "d1");
+    expect(drafts.usableDraftId).toHaveBeenCalledWith(
+      branchAdmin,
+      "d1",
+      "NEW_ORDER",
+    );
+    expect(orderRepo.createServiceOrder).toHaveBeenCalledWith(
+      expect.objectContaining({ draftId: "d1" }),
+    );
+  });
+
+  it("si el borrador no se puede usar, la orden se registra igual y no lo toca", async () => {
+    drafts.usableDraftId.mockResolvedValue(null);
+    await createOrder(branchAdmin, input, [], "ajeno");
+    expect(orderRepo.createServiceOrder).toHaveBeenCalledWith(
+      expect.objectContaining({ draftId: null }),
+    );
+  });
 });
 
 describe("createOrder (HU-04 a HU-07)", () => {

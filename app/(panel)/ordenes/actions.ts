@@ -11,6 +11,7 @@ import {
   UNEXPECTED_ERROR,
 } from "@/lib/action-result";
 import { customerLookupSchema } from "@/lib/schemas/customer";
+import { saveDraftSchema } from "@/lib/schemas/order-draft";
 import { finishWorkSchema } from "@/lib/schemas/settlement";
 import { fieldErrorsByPathFromZod } from "@/lib/validation";
 import {
@@ -29,6 +30,7 @@ import {
   type ReentryCandidate,
   searchReentryCandidates,
 } from "@/services/orders";
+import { deleteOrderDraft, saveOrderDraft } from "@/services/order-drafts";
 import {
   type FinishWorkForm,
   finishWork,
@@ -140,6 +142,7 @@ export async function createReentryOrderAction(
       originalOrderId,
       parsed.data,
       await photoBytes(formData),
+      text(formData, "draftId") || undefined,
     );
   } catch (error) {
     logUnexpected("createReentryOrderAction", user.id, error);
@@ -184,7 +187,12 @@ export async function createOrderAction(
   let result: ActionResult<{ id: string; number: string }>;
   try {
     // El tipo y el tamaño de cada foto se validan en el servicio, por sus bytes.
-    result = await createOrder(user, parsed.data, await photoBytes(formData));
+    result = await createOrder(
+      user,
+      parsed.data,
+      await photoBytes(formData),
+      text(formData, "draftId") || undefined,
+    );
   } catch (error) {
     logUnexpected("createOrderAction", user.id, error);
     return fail(UNEXPECTED_ERROR);
@@ -271,4 +279,47 @@ export async function finishWorkAction(
   }
   refresh();
   return { ok: true, data: null };
+}
+
+/**
+ * "Guardar borrador" de la orden nueva o del reingreso. Recibe los valores
+ * del formulario (sin fotos) y los valida con Zod: llegan del navegador.
+ */
+export async function saveOrderDraftAction(
+  input: unknown,
+): Promise<ActionResult<{ id: string }>> {
+  const user = await getCurrentUser();
+  if (!user) return fail(SESSION_EXPIRED);
+
+  const parsed = saveDraftSchema.safeParse(input);
+  if (!parsed.success) return failFromZod(parsed.error);
+
+  try {
+    const result = await saveOrderDraft(user, parsed.data);
+    if (result.ok) refresh();
+    return result;
+  } catch (error) {
+    logUnexpected("saveOrderDraftAction", user.id, error);
+    return fail(UNEXPECTED_ERROR);
+  }
+}
+
+/** Elimina un borrador (desde la pestaña "Borradores", con confirmación). */
+export async function deleteOrderDraftAction(
+  draftId: string,
+): Promise<ActionResult<null>> {
+  const user = await getCurrentUser();
+  if (!user) return fail(SESSION_EXPIRED);
+  if (typeof draftId !== "string" || draftId.length > 40) {
+    return fail(INVALID_FORM);
+  }
+
+  try {
+    const result = await deleteOrderDraft(user, draftId);
+    if (result.ok) refresh();
+    return result;
+  } catch (error) {
+    logUnexpected("deleteOrderDraftAction", user.id, error);
+    return fail(UNEXPECTED_ERROR);
+  }
 }

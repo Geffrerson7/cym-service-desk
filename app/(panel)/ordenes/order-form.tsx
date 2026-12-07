@@ -36,9 +36,17 @@ import {
   orderCreateSchema,
   orderCreateWithBranchSchema,
 } from "@/lib/schemas/order";
+import {
+  isEmptyNewOrderDraft,
+  type NewOrderDraftValues,
+} from "@/lib/schemas/order-draft";
 import type { OrderFormOptions } from "@/services/orders";
 
-import { createOrderAction, lookupCustomerAction } from "./actions";
+import {
+  createOrderAction,
+  lookupCustomerAction,
+  saveOrderDraftAction,
+} from "./actions";
 import { type PickedPhoto, PhotoPicker } from "./photo-picker";
 
 type DocumentType = "DNI" | "RUC";
@@ -89,29 +97,43 @@ export type InitialCustomer = {
   email: string | null;
 };
 
-/** Registrar una orden (HU-04 a HU-07). Se usa dentro de un modal. */
+/** Borrador que se está continuando (sus valores, sin fotos). */
+export type NewOrderDraft = { id: string; values: NewOrderDraftValues };
+
+/**
+ * Registrar una orden (HU-04 a HU-07). Se usa dentro de un modal.
+ * "Guardar borrador" guarda los datos a medias, sin fotos, para continuarlos
+ * desde Órdenes › Borradores (decisión del cliente posterior a docs/).
+ */
 export function OrderForm({
   options,
   initialCustomer,
+  draft,
   onSuccess,
+  onDraftSaved,
   onCancel,
 }: {
   options: OrderFormOptions;
   initialCustomer?: InitialCustomer;
+  draft?: NewOrderDraft;
   onSuccess: (order: CreatedOrder) => void;
+  /** Tras guardar el borrador; `withPhotos`: había fotos, que no se guardan. */
+  onDraftSaved?: (withPhotos: boolean) => void;
   onCancel: () => void;
 }) {
   const [values, setValues] = useState<Values>(() =>
-    initialCustomer
-      ? {
-          ...EMPTY,
-          documentType: initialCustomer.documentType,
-          documentNumber: initialCustomer.documentNumber,
-          name: initialCustomer.name,
-          whatsapp: initialCustomer.whatsapp,
-          email: initialCustomer.email ?? "",
-        }
-      : EMPTY,
+    draft
+      ? { ...EMPTY, ...draft.values }
+      : initialCustomer
+        ? {
+            ...EMPTY,
+            documentType: initialCustomer.documentType,
+            documentNumber: initialCustomer.documentNumber,
+            name: initialCustomer.name,
+            whatsapp: initialCustomer.whatsapp,
+            email: initialCustomer.email ?? "",
+          }
+        : EMPTY,
   );
   const [photos, setPhotos] = useState<PickedPhoto[]>([]);
   // Con un cliente registrado, sus datos ya están completos (como al buscarlo).
@@ -120,6 +142,21 @@ export function OrderForm({
   );
   const [, startLookup] = useTransition();
   const latestDocument = useRef("");
+  const [isSavingDraft, startSaveDraft] = useTransition();
+  const [draftError, setDraftError] = useState<string | null>(null);
+
+  function saveDraft() {
+    setDraftError(null);
+    startSaveDraft(async () => {
+      const result = await saveOrderDraftAction({
+        kind: "NEW_ORDER",
+        draftId: draft?.id,
+        values,
+      });
+      if (result.ok) onDraftSaved?.(photos.length > 0);
+      else setDraftError(result.error);
+    });
+  }
 
   const [state, formAction, isPending] = useActionState<
     ActionResult<CreatedOrder> | null,
@@ -218,6 +255,7 @@ export function OrderForm({
 
   return (
     <form action={formAction} className="flex flex-col gap-6" noValidate>
+      {draft ? <input type="hidden" name="draftId" value={draft.id} /> : null}
       <p className="text-sm text-fg-muted">
         El número de orden y la fecha de ingreso se generan al guardar.
       </p>
@@ -451,20 +489,75 @@ export function OrderForm({
       />
 
       {state && !state.ok ? <Alert variant="error">{state.error}</Alert> : null}
+      {draftError ? <Alert variant="error">{draftError}</Alert> : null}
 
-      <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
-        <Button variant="secondary" onClick={onCancel} disabled={isPending}>
-          Cancelar
-        </Button>
+      <DraftFooter
+        isPending={isPending}
+        isSavingDraft={isSavingDraft}
+        canSaveDraft={!isEmptyNewOrderDraft(values)}
+        hasPhotos={photos.length > 0}
+        onSaveDraft={saveDraft}
+        onCancel={onCancel}
+      >
         <Button
           type="submit"
-          disabled={!isValid || customerStatus === "searching"}
+          disabled={!isValid || customerStatus === "searching" || isSavingDraft}
           pending={isPending}
         >
           {isPending ? "Guardando…" : "Registrar orden"}
         </Button>
-      </div>
+      </DraftFooter>
     </form>
+  );
+}
+
+/**
+ * Botones del pie: Cancelar, "Guardar borrador" y el de registrar (children).
+ * El borrador no guarda las fotos: se avisa si hay alguna elegida.
+ */
+export function DraftFooter({
+  isPending,
+  isSavingDraft,
+  canSaveDraft,
+  hasPhotos,
+  onSaveDraft,
+  onCancel,
+  children,
+}: {
+  isPending: boolean;
+  isSavingDraft: boolean;
+  canSaveDraft: boolean;
+  hasPhotos: boolean;
+  onSaveDraft: () => void;
+  onCancel: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex flex-col gap-3">
+      {hasPhotos ? (
+        <p className="text-sm text-fg-muted sm:text-right">
+          El borrador no guarda las fotos: adjúntalas al registrar la orden.
+        </p>
+      ) : null}
+      <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+        <Button
+          variant="secondary"
+          onClick={onCancel}
+          disabled={isPending || isSavingDraft}
+        >
+          Cancelar
+        </Button>
+        <Button
+          variant="secondary"
+          onClick={onSaveDraft}
+          disabled={!canSaveDraft || isPending}
+          pending={isSavingDraft}
+        >
+          {isSavingDraft ? "Guardando borrador…" : "Guardar borrador"}
+        </Button>
+        {children}
+      </div>
+    </div>
   );
 }
 
