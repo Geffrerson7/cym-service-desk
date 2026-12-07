@@ -6,12 +6,14 @@ import { z } from "zod";
 
 import { FilterIcon, XIcon } from "@/components/icons/action-icons";
 import { NoAccess } from "@/components/panel/no-access";
+import { Breadcrumbs } from "@/components/ui/breadcrumbs";
 import { buttonClassName } from "@/components/ui/button";
 import { FormSubmitButton } from "@/components/ui/form-submit-button";
 import { Pagination } from "@/components/ui/pagination";
 import { Select } from "@/components/ui/select";
 import { Table, TBody, Td, Th, THead } from "@/components/ui/table";
 import { TableLoading } from "@/components/ui/table-loading";
+import { HOME_CRUMB } from "@/lib/breadcrumbs";
 import { formatActiveOrders } from "@/lib/order-labels";
 import { parsePageParam } from "@/lib/pagination";
 import { requireUser, type SessionUser } from "@/services/auth";
@@ -51,6 +53,7 @@ async function Technicians({
 
   return (
     <div className="flex flex-col gap-6">
+      <Breadcrumbs items={[HOME_CRUMB, { label: "Técnicos" }]} />
       <div className="flex flex-col gap-1">
         <h1 className="text-2xl font-semibold text-fg">Técnicos</h1>
         <p className="text-sm text-fg-muted">

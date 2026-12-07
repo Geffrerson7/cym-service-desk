@@ -12,6 +12,7 @@ import {
 import { OrderPriorityTag } from "@/components/order-priority-tag";
 import { OrderStatusBadge } from "@/components/order-status-badge";
 import { NoAccess } from "@/components/panel/no-access";
+import { Breadcrumbs } from "@/components/ui/breadcrumbs";
 import { buttonClassName } from "@/components/ui/button";
 import { FormSubmitButton } from "@/components/ui/form-submit-button";
 import { Input } from "@/components/ui/input";
@@ -19,6 +20,7 @@ import { Pagination } from "@/components/ui/pagination";
 import { Select } from "@/components/ui/select";
 import { Table, TBody, Td, Th, THead } from "@/components/ui/table";
 import { TableLoading } from "@/components/ui/table-loading";
+import { HOME_CRUMB, ordersCrumb } from "@/lib/breadcrumbs";
 import { formatLimaDate } from "@/lib/dates";
 import {
   ORDER_TYPE_LABELS,
@@ -97,6 +99,9 @@ async function Orders({
 
   return (
     <div className="flex flex-col gap-6">
+      <Breadcrumbs
+        items={[HOME_CRUMB, { label: ordersCrumb(user.role).label }]}
+      />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold text-fg">
           {isTechnician ? "Mis órdenes" : "Órdenes"}

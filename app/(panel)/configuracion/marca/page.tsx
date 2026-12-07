@@ -3,6 +3,8 @@ import { Suspense } from "react";
 
 import { ConfirmActionButton } from "@/components/panel/confirm-action-button";
 import { NoAccess } from "@/components/panel/no-access";
+import { Breadcrumbs } from "@/components/ui/breadcrumbs";
+import { HOME_CRUMB, SETTINGS_CRUMB } from "@/lib/breadcrumbs";
 import { formatLimaDateTime } from "@/lib/dates";
 import { ICON_REQUIREMENTS, LOGO_REQUIREMENTS } from "@/lib/image-validation";
 import { requireUser } from "@/services/auth";
@@ -39,6 +41,7 @@ async function Brand() {
 
   return (
     <div className="flex max-w-3xl flex-col gap-6">
+      <Breadcrumbs items={[HOME_CRUMB, SETTINGS_CRUMB, { label: "Marca" }]} />
       <div className="flex flex-col gap-1">
         <h1 className="text-2xl font-semibold text-fg">Marca</h1>
         <p className="text-sm text-fg-muted">

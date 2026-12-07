@@ -6,9 +6,11 @@ import { type ReactNode, Suspense } from "react";
 import { NewOrderButton } from "@/app/(panel)/ordenes/new-order-button";
 import { OrderStatusBadge } from "@/components/order-status-badge";
 import { NoAccess } from "@/components/panel/no-access";
+import { Breadcrumbs } from "@/components/ui/breadcrumbs";
 import { Pagination } from "@/components/ui/pagination";
 import { Table, TBody, Td, Th, THead } from "@/components/ui/table";
 import { TableLoading } from "@/components/ui/table-loading";
+import { HOME_CRUMB } from "@/lib/breadcrumbs";
 import { formatWhatsapp } from "@/lib/customer-search";
 import { formatLimaDate } from "@/lib/dates";
 import { formatOrderCount } from "@/lib/order-labels";
@@ -62,9 +64,16 @@ async function Customer({
 
   return (
     <div className="flex flex-col gap-6">
+      <Breadcrumbs
+        items={[
+          HOME_CRUMB,
+          { label: "Clientes", href: "/clientes" },
+          { label: customer.name },
+        ]}
+      />
       <Link
         href="/clientes"
-        className="inline-flex min-h-11 w-fit items-center gap-1 rounded-lg text-sm font-medium text-accent-ink hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface focus-visible:outline-none"
+        className="hidden min-h-11 w-fit items-center gap-1 rounded-lg text-sm font-medium text-accent-ink hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface focus-visible:outline-none md:inline-flex"
       >
         <span aria-hidden="true">←</span> Volver a clientes
       </Link>

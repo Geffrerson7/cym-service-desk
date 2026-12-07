@@ -6,6 +6,7 @@ import { Suspense } from "react";
 import { FilterIcon, PlusIcon, XIcon } from "@/components/icons/action-icons";
 import { ConfirmActionButton } from "@/components/panel/confirm-action-button";
 import { NoAccess } from "@/components/panel/no-access";
+import { Breadcrumbs } from "@/components/ui/breadcrumbs";
 import { StatusPill } from "@/components/panel/status-pill";
 import { buttonClassName } from "@/components/ui/button";
 import { FormSubmitButton } from "@/components/ui/form-submit-button";
@@ -13,6 +14,7 @@ import { Select } from "@/components/ui/select";
 import { Pagination } from "@/components/ui/pagination";
 import { Table, TBody, Td, Th, THead } from "@/components/ui/table";
 import { TableLoading } from "@/components/ui/table-loading";
+import { HOME_CRUMB, SETTINGS_CRUMB } from "@/lib/breadcrumbs";
 import { parsePageParam } from "@/lib/pagination";
 import { ROLE_LABELS } from "@/lib/roles";
 import { type StaffFilters, staffFiltersSchema } from "@/lib/schemas/staff";
@@ -63,6 +65,9 @@ async function Staff({
 
   return (
     <div className="flex flex-col gap-6">
+      <Breadcrumbs
+        items={[HOME_CRUMB, SETTINGS_CRUMB, { label: "Personal" }]}
+      />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold text-fg">Personal</h1>
         <CreateStaffButton

@@ -8,6 +8,7 @@ import { OrderPriorityTag } from "@/components/order-priority-tag";
 import type { OrderStatus } from "@/generated/prisma/enums";
 import { OrderStatusBadge } from "@/components/order-status-badge";
 import { NoAccess } from "@/components/panel/no-access";
+import { Breadcrumbs } from "@/components/ui/breadcrumbs";
 import { Alert } from "@/components/ui/alert";
 import {
   ChatIcon,
@@ -15,6 +16,7 @@ import {
   ReceiptIcon,
 } from "@/components/icons/action-icons";
 import { Button, buttonClassName } from "@/components/ui/button";
+import { HOME_CRUMB, ordersCrumb } from "@/lib/breadcrumbs";
 import { CUSTOMER_NAME_LABELS } from "@/lib/customer-document";
 import { formatLimaDateTime, toLimaPlainDate } from "@/lib/dates";
 import {
@@ -101,6 +103,13 @@ async function Detail({
   if (result.status === "forbidden") {
     return (
       <div className="flex flex-col gap-4">
+        <Breadcrumbs
+          items={[
+            HOME_CRUMB,
+            ordersCrumb(user.role, backHref),
+            { label: "Orden" },
+          ]}
+        />
         <BackLink href={backHref} />
         <NoAccess message={ORDER_NO_ACCESS} />
       </div>
@@ -137,6 +146,13 @@ async function Detail({
 
   return (
     <div className="flex flex-col gap-6">
+      <Breadcrumbs
+        items={[
+          HOME_CRUMB,
+          ordersCrumb(user.role, backHref),
+          { label: order.number },
+        ]}
+      />
       <BackLink href={backHref} />
 
       <header className="flex flex-col gap-3 rounded-2xl border border-line bg-card p-5 sm:flex-row sm:items-start sm:justify-between">
@@ -952,7 +968,7 @@ function BackLink({ href }: { href: string }) {
   return (
     <Link
       href={href}
-      className="inline-flex min-h-11 w-fit items-center gap-1 rounded-lg text-sm font-medium text-accent-ink hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface focus-visible:outline-none"
+      className="hidden min-h-11 w-fit items-center gap-1 rounded-lg text-sm font-medium text-accent-ink hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface focus-visible:outline-none md:inline-flex"
     >
       <span aria-hidden="true">←</span> Volver al listado
     </Link>

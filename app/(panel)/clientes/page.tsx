@@ -11,6 +11,8 @@ import { Input } from "@/components/ui/input";
 import { Pagination } from "@/components/ui/pagination";
 import { Table, TBody, Td, Th, THead } from "@/components/ui/table";
 import { TableLoading } from "@/components/ui/table-loading";
+import { Breadcrumbs } from "@/components/ui/breadcrumbs";
+import { HOME_CRUMB } from "@/lib/breadcrumbs";
 import { formatWhatsapp } from "@/lib/customer-search";
 import { formatOrderCount } from "@/lib/order-labels";
 import { parsePageParam } from "@/lib/pagination";
@@ -45,6 +47,7 @@ async function Customers({
 
   return (
     <div className="flex flex-col gap-6">
+      <Breadcrumbs items={[HOME_CRUMB, { label: "Clientes" }]} />
       <div className="flex flex-col gap-1">
         <h1 className="text-2xl font-semibold text-fg">Clientes</h1>
         <p className="text-sm text-fg-muted">
