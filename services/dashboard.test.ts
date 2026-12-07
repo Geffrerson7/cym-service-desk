@@ -8,6 +8,7 @@ const dashboardRepo = vi.hoisted(() => ({
   findPaymentsSince: vi.fn(),
   findReceivedSince: vi.fn(),
   findDeliveredSince: vi.fn(),
+  listTechnicianLoad: vi.fn(),
 }));
 const orderRepo = vi.hoisted(() => ({ countOrders: vi.fn() }));
 const branchRepo = vi.hoisted(() => ({ listBranchOptions: vi.fn() }));
@@ -23,6 +24,7 @@ const {
   getDashboardPending,
   getDashboardStale,
   getDashboardStatuses,
+  getDashboardTechnicians,
   getDashboardTrend,
   parseTrendPeriod,
   trendBuckets,
@@ -217,13 +219,12 @@ describe("panel del administrador general por bloques (HU-36)", () => {
     orderRepo.countOrders.mockResolvedValue(1);
   });
 
-  it("solo el administrador general y DEMO; la sucursal elegida debe existir", async () => {
-    await expect(
-      getDashboardAccess(branchAdmin, undefined),
-    ).resolves.toBeNull();
+  it("administrador general y DEMO: todas las sucursales o la elegida, si existe", async () => {
     await expect(getDashboardAccess(demo, undefined)).resolves.toEqual({
       branchId: null,
+      branchName: null,
       scope: {},
+      canChooseBranch: true,
       branches: [
         { id: "b1", name: "Trujillo Centro" },
         { id: "b2", name: "Chimbote" },
@@ -231,12 +232,75 @@ describe("panel del administrador general por bloques (HU-36)", () => {
     });
     await expect(getDashboardAccess(general, "b2")).resolves.toMatchObject({
       branchId: "b2",
+      branchName: "Chimbote",
       scope: { branchId: "b2" },
     });
     await expect(getDashboardAccess(general, "zzz")).resolves.toMatchObject({
       branchId: null,
       scope: {},
     });
+  });
+
+  it("administrador de sucursal: siempre la suya, sin filtro aunque la URL pida otra (HU-37)", async () => {
+    await expect(getDashboardAccess(branchAdmin, "b2")).resolves.toEqual({
+      branchId: "b1",
+      branchName: "Trujillo Centro",
+      scope: { branchId: "b1" },
+      canChooseBranch: false,
+      branches: [],
+    });
+    expect(branchRepo.listBranchOptions).not.toHaveBeenCalled();
+    await expect(
+      getDashboardAccess({ ...branchAdmin, branchId: null }, undefined),
+    ).resolves.toBeNull();
+    await expect(
+      getDashboardAccess({ ...branchAdmin, role: "TECNICO" }, undefined),
+    ).resolves.toBeNull();
+  });
+
+  it("administrador de sucursal: cuenta solo su sucursal y los enlaces no llevan sucursal (HU-37, criterios 1, 2 y 5)", async () => {
+    const access = await getDashboardAccess(branchAdmin, undefined);
+    if (!access) throw new Error("se esperaba acceso");
+    const pending = await getDashboardPending(access);
+    expect(pending[0].href).toBe("/ordenes?cotizacion=por-registrar");
+    expect(orderRepo.countOrders).toHaveBeenCalledWith(
+      { branchId: "b1" },
+      { quote: "por-registrar" },
+    );
+    const statuses = await getDashboardStatuses(access);
+    expect(statuses[0].href).toBe("/ordenes?estado=LISTO_PARA_ENTREGA");
+    expect(dashboardRepo.countActiveByStatus).toHaveBeenCalledWith(
+      { branchId: "b1" },
+      expect.any(Array),
+    );
+    await getDashboardPayments(access, now);
+    expect(dashboardRepo.findPaymentsSince).toHaveBeenCalledWith(
+      { branchId: "b1" },
+      expect.any(Date),
+    );
+  });
+
+  it("carga de los técnicos de la sucursal, del más cargado al menos (HU-37, criterio 3)", async () => {
+    dashboardRepo.listTechnicianLoad.mockResolvedValue([
+      { id: "t1", name: "Luis", activeOrders: 2, priorityOrders: 1 },
+      { id: "t2", name: "Ana", activeOrders: 5, priorityOrders: 0 },
+      { id: "t3", name: "Bruno", activeOrders: 2, priorityOrders: 0 },
+    ]);
+    const access = await getDashboardAccess(branchAdmin, undefined);
+    if (!access) throw new Error("se esperaba acceso");
+    await expect(getDashboardTechnicians(access)).resolves.toEqual([
+      { id: "t2", name: "Ana", activeOrders: 5, priorityOrders: 0 },
+      { id: "t3", name: "Bruno", activeOrders: 2, priorityOrders: 0 },
+      { id: "t1", name: "Luis", activeOrders: 2, priorityOrders: 1 },
+    ]);
+    expect(dashboardRepo.listTechnicianLoad).toHaveBeenCalledWith(
+      "b1",
+      expect.any(Array),
+    );
+    // Con todas las sucursales no hay una carga que mostrar.
+    await expect(
+      getDashboardTechnicians(await accessFor(undefined)),
+    ).resolves.toBeNull();
   });
 
   it("estados con enlaces al listado filtrado (criterio 1)", async () => {
