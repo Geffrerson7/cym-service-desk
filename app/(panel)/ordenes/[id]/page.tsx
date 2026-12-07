@@ -387,6 +387,27 @@ async function Detail({
                   {formatLimaDateTime(order.deliveredAt)}
                 </time>
               </p>
+              {order.payment ? (
+                <dl className="flex flex-col gap-3 border-t border-line pt-4">
+                  <Field label="Monto cobrado" mono>
+                    {formatPEN(order.payment.amountCents)}
+                  </Field>
+                  <Field label="Método de pago">
+                    {order.payment.method ?? "Sin cobro"}
+                  </Field>
+                  <Field label="Fecha del cobro">
+                    <time dateTime={order.payment.paidAt.toISOString()}>
+                      {formatLimaDateTime(order.payment.paidAt)}
+                    </time>
+                  </Field>
+                  <Field label="Sucursal donde se cobró">
+                    {order.payment.branchName}
+                  </Field>
+                  <Field label="Registrado por">
+                    {order.payment.takenByName}
+                  </Field>
+                </dl>
+              ) : null}
             </Panel>
           ) : order.permissions.showDeliver ? (
             <Panel title="Entrega">
@@ -403,6 +424,9 @@ async function Detail({
                   order.accessoriesOther,
                 )}
                 hasAccessories={order.accessories.length > 0}
+                totalCents={
+                  charges?.status === "ready" ? charges.totalCents : null
+                }
                 disabled={!order.permissions.canDeliver}
               />
             </Panel>
@@ -721,15 +745,16 @@ function SettlementPanel({
         </ul>
       ) : (
         <p className="text-sm text-fg-muted">
-          Si hiciste un trabajo para descartar la falla, regístralo: se cobra
-          solo ese trabajo en lugar del diagnóstico.
+          Si el técnico hizo un trabajo para descartar la falla, regístralo: se
+          cobra solo ese trabajo en lugar del diagnóstico.
         </p>
       )}
-      {settlement.canEditDiscard ? (
+      {settlement.showDiscard ? (
         <DiscardWorkButtons
           orderId={orderId}
           orderNumber={orderNumber}
           current={settlement.discard}
+          disabled={!settlement.canEditDiscard}
         />
       ) : null}
     </Panel>

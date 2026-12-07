@@ -5,6 +5,7 @@ import type {
   Accessory,
   CreditNoteType,
   OrderEventType,
+  PaymentMethod,
   OrderType,
   PhysicalCondition,
   QuoteResponse,
@@ -58,6 +59,14 @@ export const STA_RESOLUTION_LABELS: Record<StaResolution, string> = {
   USER_FAULT: "Falla de usuario",
   EXTERNAL_QUOTE: "Cotización externa",
   CREDIT_NOTE: "Nota de crédito",
+};
+
+/** Método de pago al entregar (HU-33). */
+export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
+  CASH: "Efectivo",
+  CARD: "Tarjeta",
+  YAPE_PLIN: "Yape / Plin",
+  TRANSFER: "Transferencia",
 };
 
 /** Cómo se aplica la nota de crédito de la marca (HU-29). */

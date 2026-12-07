@@ -50,6 +50,12 @@ const branchAdmin: SessionUser = {
   id: "recepcion",
   role: "ADMIN_SUCURSAL",
 };
+const general: SessionUser = {
+  ...technician,
+  id: "admin",
+  role: "ADMIN_GENERAL",
+  branchId: null,
+};
 const demo: SessionUser = {
   ...technician,
   id: "demo",
@@ -287,13 +293,13 @@ describe("saveDiscardWork (HU-31, criterio 3)", () => {
   });
 
   it("en una orden sin solución registra el descarte", async () => {
-    await expect(saveDiscardWork(technician, "o1", discard)).resolves.toEqual({
+    await expect(saveDiscardWork(branchAdmin, "o1", discard)).resolves.toEqual({
       ok: true,
       data: null,
     });
     expect(settlementRepo.saveDiscardWork).toHaveBeenCalledWith({
       orderId: "o1",
-      actorId: "t1",
+      actorId: "recepcion",
       expectedStatus: "LISTO_PARA_ENTREGA",
       discard: { description: "Prueba de la placa", price: "50.00" },
       detail: `Trabajo de descarte: Prueba de la placa (${formatPEN(5000)}).`,
@@ -312,7 +318,7 @@ describe("saveDiscardWork (HU-31, criterio 3)", () => {
         },
       ],
     });
-    await saveDiscardWork(technician, "o1", { ...discard, price: 6000 });
+    await saveDiscardWork(branchAdmin, "o1", { ...discard, price: 6000 });
     expect(settlementRepo.saveDiscardWork).toHaveBeenCalledWith(
       expect.objectContaining({
         detail: `Trabajo de descarte corregido. Trabajo de descarte: Prueba de la placa (${formatPEN(6000)}). Antes: Trabajo de descarte: Prueba de la placa (${formatPEN(5000)}).`,
@@ -321,7 +327,7 @@ describe("saveDiscardWork (HU-31, criterio 3)", () => {
   });
 
   it("se puede quitar; sin cambios o sin descarte que quitar avisa", async () => {
-    await expect(saveDiscardWork(technician, "o1", null)).resolves.toEqual({
+    await expect(saveDiscardWork(branchAdmin, "o1", null)).resolves.toEqual({
       ok: false,
       error: NO_DISCARD_TO_REMOVE,
     });
@@ -336,11 +342,11 @@ describe("saveDiscardWork (HU-31, criterio 3)", () => {
         },
       ],
     });
-    await expect(saveDiscardWork(technician, "o1", discard)).resolves.toEqual({
+    await expect(saveDiscardWork(branchAdmin, "o1", discard)).resolves.toEqual({
       ok: false,
       error: DISCARD_UNCHANGED,
     });
-    await expect(saveDiscardWork(technician, "o1", null)).resolves.toEqual({
+    await expect(saveDiscardWork(branchAdmin, "o1", null)).resolves.toEqual({
       ok: true,
       data: null,
     });
@@ -361,18 +367,23 @@ describe("saveDiscardWork (HU-31, criterio 3)", () => {
       ...noSolution,
       ...change,
     });
-    await expect(saveDiscardWork(technician, "o1", discard)).resolves.toEqual({
+    await expect(saveDiscardWork(branchAdmin, "o1", discard)).resolves.toEqual({
       ok: false,
       error: DISCARD_NOT_ALLOWED,
     });
   });
 
-  it("solo el técnico asignado; DEMO nunca", async () => {
+  it("lo registra el administrador de la sucursal o el general; ni el técnico ni DEMO", async () => {
+    await expect(saveDiscardWork(general, "o1", discard)).resolves.toEqual({
+      ok: true,
+      data: null,
+    });
+    settlementRepo.saveDiscardWork.mockClear();
     await expect(saveDiscardWork(demo, "o1", discard)).resolves.toEqual({
       ok: false,
       error: DEMO_READ_ONLY,
     });
-    for (const user of [branchAdmin, otherTechnician]) {
+    for (const user of [technician, { ...branchAdmin, branchId: "b9" }]) {
       await expect(saveDiscardWork(user, "o1", discard)).resolves.toEqual({
         ok: false,
         error: FORBIDDEN,
@@ -413,6 +424,7 @@ describe("getOrderSettlement (HU-31, criterio 5)", () => {
         },
       ],
       discard: null,
+      showDiscard: false,
       canEditDiscard: false,
     });
     await expect(
@@ -420,18 +432,23 @@ describe("getOrderSettlement (HU-31, criterio 5)", () => {
     ).resolves.toBeNull();
   });
 
-  it("sin solución: el técnico asignado ve el panel para registrar el descarte; otros no", async () => {
+  it("sin solución: el administrador ve el panel para registrar el descarte; DEMO deshabilitado; el técnico no", async () => {
     settlementRepo.findOrderForSettlement.mockResolvedValue({
       ...repaired,
       events: [{ fromStatus: "EN_DIAGNOSTICO" }],
       settlementItems: [],
     });
-    await expect(getOrderSettlement(technician, "o1")).resolves.toEqual({
+    await expect(getOrderSettlement(branchAdmin, "o1")).resolves.toEqual({
       lines: [],
       discard: null,
+      showDiscard: true,
       canEditDiscard: true,
     });
-    await expect(getOrderSettlement(branchAdmin, "o1")).resolves.toBeNull();
+    await expect(getOrderSettlement(demo, "o1")).resolves.toMatchObject({
+      showDiscard: true,
+      canEditDiscard: false,
+    });
+    await expect(getOrderSettlement(technician, "o1")).resolves.toBeNull();
   });
 });
 

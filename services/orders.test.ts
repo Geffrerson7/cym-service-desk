@@ -4,6 +4,7 @@ import type { OrderStatus } from "@/generated/prisma/enums";
 import { formatPEN } from "@/lib/money";
 import {
   type OrderCreateInput,
+  PAYMENT_METHOD_REQUIRED,
   STA_MANAGEMENT_REQUIRED,
 } from "@/lib/schemas/order";
 import type { SessionUser } from "@/services/auth";
@@ -74,6 +75,8 @@ const settings = vi.hoisted(() => ({
   })),
 }));
 vi.mock("@/services/settings", () => settings);
+const workSettlement = vi.hoisted(() => ({ getChargesForDelivery: vi.fn() }));
+vi.mock("@/services/work-settlement", () => workSettlement);
 
 const {
   assignTechnician,
@@ -112,6 +115,8 @@ const {
   searchReentryCandidates,
   createReentryOrder,
   REENTRY_NOT_DELIVERED,
+  CHARGES_CHANGED,
+  SETTLEMENT_MISSING,
   REENTRY_NOT_FOUND,
   REENTRY_NOT_REPAIRED,
   RETURN_BEFORE_SHIPMENT,
@@ -536,6 +541,11 @@ const storedOrder = {
   creditNoteProduct: null,
   creditNoteAmount: null,
   isPriority: false,
+  paidAmount: null,
+  paymentMethod: null,
+  paidAt: null,
+  paidBranch: null,
+  paymentTakenBy: null,
   originalOrder: null,
   reentries: [],
   brand: null,
@@ -1315,7 +1325,7 @@ describe("getTechnicianBoard (HU-14)", () => {
   });
 });
 
-describe("deliverOrder (HU-15)", () => {
+describe("deliverOrder (HU-15 y cobro de la HU-33)", () => {
   const ready = {
     id: "o1",
     number: "TRU-000001",
@@ -1325,17 +1335,30 @@ describe("deliverOrder (HU-15)", () => {
     technician: { name: "Luis Técnico" },
   };
 
+  /** Lo que envía el formulario: el estado y el total que vio, y el método. */
+  const delivery = (
+    expectedStatus: OrderStatus,
+    paymentMethod: "CASH" | "YAPE_PLIN" | null = "CASH",
+    expectedTotalCents = 33000,
+  ) => ({ expectedStatus, expectedTotalCents, paymentMethod });
+
   beforeEach(() => {
     orderRepo.findOrderForUpdate.mockResolvedValue(ready);
     orderRepo.deliverOrder.mockResolvedValue(true);
+    workSettlement.getChargesForDelivery.mockResolvedValue({
+      status: "ready",
+      caseLabel: "Reparación ejecutada",
+      lines: [],
+      totalCents: 33000,
+    });
   });
 
-  it("pasa a ENTREGADO con la fecha de entrega (criterio 2)", async () => {
+  it("pasa a ENTREGADO y cobra el total de la liquidación con su método (HU-15 criterio 2; HU-33 criterios 1 y 4)", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-03T04:30:00Z")); // 23:30 del 2 en Lima
     try {
       await expect(
-        deliverOrder(branchAdmin, "o1", "LISTO_PARA_ENTREGA"),
+        deliverOrder(branchAdmin, "o1", delivery("LISTO_PARA_ENTREGA")),
       ).resolves.toEqual({
         ok: true,
         data: { deliveredAt: new Date("2026-12-03T04:30:00Z") },
@@ -1346,6 +1369,9 @@ describe("deliverOrder (HU-15)", () => {
         expectedStatus: "LISTO_PARA_ENTREGA",
         toStatus: "ENTREGADO",
         deliveredAt: new Date("2026-12-03T04:30:00Z"),
+        payment: { amount: "330.00", method: "CASH", branchId: "b1" },
+        deliveryDetail: "Equipo entregado al cliente.",
+        paymentDetail: `Cobro de ${formatPEN(33000)} en efectivo (reparación ejecutada).`,
       });
     } finally {
       vi.useRealTimers();
@@ -1358,7 +1384,7 @@ describe("deliverOrder (HU-15)", () => {
       status: "LISTO_ENTREGA_GARANTIA",
     });
     await expect(
-      deliverOrder(general, "o1", "LISTO_ENTREGA_GARANTIA"),
+      deliverOrder(general, "o1", delivery("LISTO_ENTREGA_GARANTIA")),
     ).resolves.toMatchObject({ ok: true });
   });
 
@@ -1369,7 +1395,7 @@ describe("deliverOrder (HU-15)", () => {
       [demo, DEMO_READ_ONLY],
     ] as const) {
       await expect(
-        deliverOrder(user, "o1", "LISTO_PARA_ENTREGA"),
+        deliverOrder(user, "o1", delivery("LISTO_PARA_ENTREGA")),
       ).resolves.toEqual({ ok: false, error });
     }
     expect(orderRepo.deliverOrder).not.toHaveBeenCalled();
@@ -1384,7 +1410,7 @@ describe("deliverOrder (HU-15)", () => {
     ]) {
       orderRepo.findOrderForUpdate.mockResolvedValue({ ...ready, status });
       await expect(
-        deliverOrder(branchAdmin, "o1", status as OrderStatus),
+        deliverOrder(branchAdmin, "o1", delivery(status as OrderStatus)),
       ).resolves.toEqual({ ok: false, error: NOT_READY_FOR_DELIVERY });
     }
     expect(orderRepo.deliverOrder).not.toHaveBeenCalled();
@@ -1392,20 +1418,99 @@ describe("deliverOrder (HU-15)", () => {
 
   it("rechaza si la orden cambió mientras el administrador la veía", async () => {
     await expect(
-      deliverOrder(branchAdmin, "o1", "LISTO_ENTREGA_GARANTIA"),
+      deliverOrder(branchAdmin, "o1", delivery("LISTO_ENTREGA_GARANTIA")),
     ).resolves.toEqual({ ok: false, error: ORDER_CHANGED });
 
     orderRepo.deliverOrder.mockResolvedValue(false);
     await expect(
-      deliverOrder(branchAdmin, "o1", "LISTO_PARA_ENTREGA"),
+      deliverOrder(branchAdmin, "o1", delivery("LISTO_PARA_ENTREGA")),
     ).resolves.toEqual({ ok: false, error: ORDER_CHANGED });
+  });
+
+  it("con monto, sin método de pago no se confirma (HU-33, criterio 2)", async () => {
+    await expect(
+      deliverOrder(branchAdmin, "o1", delivery("LISTO_PARA_ENTREGA", null)),
+    ).resolves.toEqual({
+      ok: false,
+      error: PAYMENT_METHOD_REQUIRED,
+      fieldErrors: { paymentMethod: PAYMENT_METHOD_REQUIRED },
+    });
+    expect(orderRepo.deliverOrder).not.toHaveBeenCalled();
+  });
+
+  it("con total S/ 0 se entrega sin método de pago (HU-33, criterio 3)", async () => {
+    workSettlement.getChargesForDelivery.mockResolvedValue({
+      status: "ready",
+      caseLabel: "Garantía aprobada por la marca",
+      lines: [],
+      totalCents: 0,
+    });
+    await expect(
+      deliverOrder(
+        branchAdmin,
+        "o1",
+        delivery("LISTO_PARA_ENTREGA", "YAPE_PLIN", 0),
+      ),
+    ).resolves.toMatchObject({ ok: true });
+    expect(orderRepo.deliverOrder).toHaveBeenCalledWith(
+      expect.objectContaining({
+        payment: { amount: "0.00", method: null, branchId: "b1" },
+        deliveryDetail: "Equipo entregado al cliente. Sin cobro (S/ 0.00).",
+        paymentDetail: null,
+      }),
+    );
+  });
+
+  it("si el total cambió o falta la liquidación, no entrega", async () => {
+    await expect(
+      deliverOrder(
+        branchAdmin,
+        "o1",
+        delivery("LISTO_PARA_ENTREGA", "CASH", 30000),
+      ),
+    ).resolves.toEqual({ ok: false, error: CHARGES_CHANGED });
+
+    workSettlement.getChargesForDelivery.mockResolvedValue({
+      status: "missing",
+    });
+    await expect(
+      deliverOrder(branchAdmin, "o1", delivery("LISTO_PARA_ENTREGA")),
+    ).resolves.toEqual({ ok: false, error: SETTLEMENT_MISSING });
+    expect(orderRepo.deliverOrder).not.toHaveBeenCalled();
   });
 
   it("orden inexistente", async () => {
     orderRepo.findOrderForUpdate.mockResolvedValue(null);
     await expect(
-      deliverOrder(branchAdmin, "x", "LISTO_PARA_ENTREGA"),
+      deliverOrder(branchAdmin, "x", delivery("LISTO_PARA_ENTREGA")),
     ).resolves.toMatchObject({ ok: false });
+  });
+
+  it("después de la entrega, el detalle muestra el cobro a los administradores (HU-33, criterio 4)", async () => {
+    const paidAt = new Date("2026-12-06T20:00:00Z");
+    orderRepo.findOrderDetail.mockResolvedValue({
+      ...storedOrder,
+      status: "ENTREGADO",
+      technicianId: "t1",
+      deliveredAt: paidAt,
+      paidAmount: { toFixed: (digits: number) => (330).toFixed(digits) },
+      paymentMethod: "YAPE_PLIN",
+      paidAt,
+      paidBranch: { name: "Trujillo Centro" },
+      paymentTakenBy: { name: "Recepción" },
+    });
+    const admin = await getOrderDetail(branchAdmin, "o1");
+    if (admin.status !== "ok") throw new Error("se esperaba ok");
+    expect(admin.order.payment).toEqual({
+      amountCents: 33000,
+      method: "Yape / Plin",
+      paidAt,
+      branchName: "Trujillo Centro",
+      takenByName: "Recepción",
+    });
+    const tech = await getOrderDetail(technician, "o1");
+    if (tech.status !== "ok") throw new Error("se esperaba ok");
+    expect(tech.order.payment).toBeNull();
   });
 
   it("el detalle muestra Registrar entrega solo si está lista; DEMO deshabilitado", async () => {
