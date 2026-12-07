@@ -18,12 +18,32 @@ export const emailSchema = z
   .pipe(z.email({ error: "Ingresa un correo válido." }));
 const roleSchema = z.enum(STAFF_ROLES, { error: "Elige el rol." });
 
+export const PASSWORD_MIN_LENGTH = 8;
+export const PASSWORD_TOO_SHORT = `La contraseña debe tener al menos ${PASSWORD_MIN_LENGTH} caracteres.`;
+export const PASSWORD_NEEDS_DIGIT =
+  "La contraseña debe tener al menos un número.";
+export const PASSWORD_NEEDS_SPECIAL =
+  "La contraseña debe tener al menos un carácter especial (por ejemplo, ! @ # $ % - _).";
+/** Ayuda junto al campo, con las mismas reglas que valida el esquema. */
+export const PASSWORD_RULES_HINT = `Al menos ${PASSWORD_MIN_LENGTH} caracteres, con un número y un carácter especial.`;
+
+/** Cualquier carácter que no sea letra (incluidas ñ y tildes), número ni espacio. */
+const SPECIAL_CHARACTER = /[^\p{L}\p{N}\s]/u;
+
+/**
+ * Contraseña que se asigna a una cuenta del personal (crear, restablecer o
+ * cambiar la propia): al menos 8 caracteres, un número y un carácter especial.
+ * El inicio de sesión no aplica estas reglas, para no bloquear cuentas creadas
+ * antes de que existieran.
+ */
 export function passwordSchema(requiredMessage: string) {
   return z
     .string({ error: requiredMessage })
     .min(1, { error: requiredMessage })
-    .min(8, { error: "La contraseña debe tener al menos 8 caracteres." })
-    .max(128, { error: "La contraseña es demasiado larga." });
+    .min(PASSWORD_MIN_LENGTH, { error: PASSWORD_TOO_SHORT })
+    .max(128, { error: "La contraseña es demasiado larga." })
+    .regex(/\d/, { error: PASSWORD_NEEDS_DIGIT })
+    .regex(SPECIAL_CHARACTER, { error: PASSWORD_NEEDS_SPECIAL });
 }
 
 export const staffCreateSchema = z.object({

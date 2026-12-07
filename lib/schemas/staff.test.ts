@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  PASSWORD_NEEDS_DIGIT,
+  PASSWORD_NEEDS_SPECIAL,
+  PASSWORD_TOO_SHORT,
   staffCreateSchema,
   staffPasswordSchema,
   staffUpdateSchema,
@@ -80,9 +83,27 @@ describe("staffPasswordSchema (restablecer contraseña)", () => {
 
   it("exige al menos 8 caracteres", () => {
     expect(errorOf("")).toBe("Ingresa la nueva contraseña.");
-    expect(errorOf("corta")).toBe(
-      "La contraseña debe tener al menos 8 caracteres.",
-    );
-    expect(errorOf("clave-segura")).toBeNull();
+    expect(errorOf("c-1")).toBe(PASSWORD_TOO_SHORT);
+    expect(errorOf("clave-s1")).toBeNull();
+  });
+
+  it("exige al menos un número", () => {
+    expect(errorOf("clave-segura")).toBe(PASSWORD_NEEDS_DIGIT);
+  });
+
+  it("exige al menos un carácter especial", () => {
+    expect(errorOf("clavesegura1")).toBe(PASSWORD_NEEDS_SPECIAL);
+    // Las letras con tilde, la ñ y los espacios no cuentan como especiales.
+    expect(errorOf("Contraseña 1")).toBe(PASSWORD_NEEDS_SPECIAL);
+  });
+
+  it.each([
+    "clave-segura-1",
+    "Señal#2026",
+    "abc12345!",
+    "p@ssw0rd",
+    "1234567_",
+  ])("acepta %s", (password) => {
+    expect(errorOf(password)).toBeNull();
   });
 });
