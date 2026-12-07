@@ -14,8 +14,10 @@ import { showBrandNameSchema } from "@/lib/schemas/settings";
 import { getCurrentUser } from "@/services/auth";
 import {
   BRAND_CACHE_TAG,
+  restoreIcon,
   restoreLogo,
   setShowBrandName,
+  updateIcon,
   updateLogo,
 } from "@/services/brand";
 
@@ -92,6 +94,48 @@ export async function setShowBrandNameAction(
     if (!result.ok) return result;
   } catch (error) {
     logUnexpected("setShowBrandNameAction", user.id, error);
+    return fail(UNEXPECTED_ERROR);
+  }
+  brandChanged();
+  return ok(null);
+}
+
+/** Sube el ícono de la pestaña y del celular (HU-35). */
+export async function updateIconAction(
+  _previous: ActionResult<null> | null,
+  formData: FormData,
+): Promise<ActionResult<null>> {
+  const user = await getCurrentUser();
+  if (!user) return fail(SESSION_EXPIRED);
+
+  const file = formData.get("icon");
+  if (!(file instanceof File) || file.size === 0) {
+    return fail("Elige una imagen.", { icon: "Elige una imagen." });
+  }
+
+  try {
+    // Tipo, tamaño y forma cuadrada se validan en el servicio por los bytes.
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const result = await updateIcon(user, bytes);
+    if (!result.ok) return result;
+  } catch (error) {
+    logUnexpected("updateIconAction", user.id, error);
+    return fail(UNEXPECTED_ERROR);
+  }
+  brandChanged();
+  return ok(null);
+}
+
+/** "Restaurar ícono predeterminado" (HU-35). */
+export async function restoreIconAction(): Promise<ActionResult<null>> {
+  const user = await getCurrentUser();
+  if (!user) return fail(SESSION_EXPIRED);
+
+  try {
+    const result = await restoreIcon(user);
+    if (!result.ok) return result;
+  } catch (error) {
+    logUnexpected("restoreIconAction", user.id, error);
     return fail(UNEXPECTED_ERROR);
   }
   brandChanged();
