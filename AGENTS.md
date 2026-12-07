@@ -88,6 +88,7 @@ Las URLs van en **español** (son texto visible); las carpetas que no son URL (g
 
 ## Base de datos y Prisma 7.10.1
 - En desarrollo la base es **PostgreSQL 17 en Docker** (`compose.yaml`), nunca Neon (detalle en la skill `local-db`). **Contra Neon solo corre `pnpm prisma migrate deploy`**, en el despliegue; nunca `migrate dev`. No crees un `Dockerfile` para la app: se despliega en Vercel.
+- **Despliegue en Vercel:** `vercel.json` define el `buildCommand` (`pnpm prisma generate && pnpm prisma migrate deploy && pnpm build`), porque `generated/` no se versiona y las migraciones se aplican al desplegar. El script `build` de `package.json` sigue sin tocar la base (lo usa el CI). En el proyecto de Vercel: Node.js 24 y la variable `ENABLE_EXPERIMENTAL_COREPACK=1`, para que use el pnpm de `packageManager`. Cada vista previa aplica las migraciones a su base, así que debe usar su propia rama de Neon, nunca la de producción.
 - `prisma/schema.prisma` **no lleva URL de conexión**: va en `prisma.config.ts` con `env('DATABASE_URL_UNPOOLED')`, y ese archivo debe empezar con `import 'dotenv/config'` (no carga `.env` solo).
 - Generador `prisma-client` con `output` en `generated/prisma` (ignorado en git). Importa desde esa ruta, nunca desde `@prisma/client`.
 - Cliente **singleton** en `db/prisma.ts` con `@prisma/adapter-pg` (`new PrismaPg({ connectionString: process.env.DATABASE_URL })`, pooled). No uses `@prisma/adapter-neon`.
