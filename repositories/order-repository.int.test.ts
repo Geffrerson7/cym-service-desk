@@ -371,6 +371,13 @@ suite("order-repository (Postgres)", async () => {
       expectedStatus: "LISTO_PARA_ENTREGA" as const,
       toStatus: "ENTREGADO" as const,
       deliveredAt,
+      payment: {
+        amount: "330.00",
+        method: "CASH" as const,
+        branchId: ids.branch,
+      },
+      deliveryDetail: "Equipo entregado al cliente.",
+      paymentDetail: "Cobro de S/ 330.00 en efectivo.",
     };
     await expect(repo.deliverOrder(delivery)).resolves.toBe(true);
     // Segunda vez: la orden ya no está lista para entrega.
@@ -378,13 +385,36 @@ suite("order-repository (Postgres)", async () => {
 
     const saved = await prisma.serviceOrder.findUniqueOrThrow({
       where: { id: order.id },
-      select: { status: true, deliveredAt: true, isPriority: true },
+      select: {
+        status: true,
+        deliveredAt: true,
+        isPriority: true,
+        paidAmount: true,
+        paymentMethod: true,
+        paidAt: true,
+        paidBranchId: true,
+        paymentTakenById: true,
+      },
     });
-    expect(saved).toEqual({
+    expect(saved).toMatchObject({
       status: "ENTREGADO",
       deliveredAt,
       isPriority: false,
+      // HU-33: el cobro queda con monto, método, fecha, sucursal y quién cobró.
+      paymentMethod: "CASH",
+      paidAt: deliveredAt,
+      paidBranchId: ids.branch,
+      paymentTakenById: ids.admin,
     });
+    expect(saved.paidAmount?.toFixed(2)).toBe("330.00");
+    await expect(
+      prisma.orderEvent.findMany({
+        where: { orderId: order.id, type: "PAYMENT_RECORDED" },
+        select: { actorId: true, detail: true },
+      }),
+    ).resolves.toEqual([
+      { actorId: ids.admin, detail: "Cobro de S/ 330.00 en efectivo." },
+    ]);
     const events = await prisma.orderEvent.findMany({
       where: { orderId: order.id, type: "DELIVERED" },
     });

@@ -5,6 +5,7 @@ import type {
   CustomerDocumentType,
   OrderStatus,
   OrderType,
+  PaymentMethod,
   PhysicalCondition,
   StaResolution,
   WarrantyCause,
@@ -403,6 +404,12 @@ export function findOrderDetail(id: string) {
       creditNoteProduct: true,
       creditNoteAmount: true,
       isPriority: true,
+      // Cobro al entregar (HU-33).
+      paidAmount: true,
+      paymentMethod: true,
+      paidAt: true,
+      paidBranch: { select: { name: true } },
+      paymentTakenBy: { select: { name: true } },
       originalOrder: { select: { id: true, number: true, branchId: true } },
       reentries: {
         orderBy: { createdAt: "asc" },
@@ -733,6 +740,17 @@ export function deliverOrder(data: {
   expectedStatus: OrderStatus;
   toStatus: OrderStatus;
   deliveredAt: Date;
+  /** Cobro al entregar (HU-33): el total de la liquidación. */
+  payment: {
+    /** Monto en soles como texto decimal ("330.00"). */
+    amount: string;
+    /** null si el total es S/ 0 (no se pide método). */
+    method: PaymentMethod | null;
+    branchId: string;
+  };
+  deliveryDetail: string;
+  /** Detalle del cobro para el historial; null si no hubo cobro. */
+  paymentDetail: string | null;
 }): Promise<boolean> {
   return prisma.$transaction(async (tx) => {
     const { count } = await tx.serviceOrder.updateMany({
@@ -741,10 +759,27 @@ export function deliverOrder(data: {
         status: data.toStatus,
         deliveredAt: data.deliveredAt,
         isPriority: false,
+        paidAmount: data.payment.amount,
+        paymentMethod: data.payment.method,
+        paidAt: data.deliveredAt,
+        paidBranchId: data.payment.branchId,
+        paymentTakenById: data.actorId,
       },
     });
     if (count === 0) return false;
 
+    if (data.paymentDetail) {
+      await tx.orderEvent.create({
+        data: {
+          orderId: data.orderId,
+          type: "PAYMENT_RECORDED",
+          actorId: data.actorId,
+          detail: data.paymentDetail,
+          createdAt: data.deliveredAt,
+        },
+      });
+    }
+    // Un milisegundo después, para que el historial quede en orden.
     await tx.orderEvent.create({
       data: {
         orderId: data.orderId,
@@ -752,8 +787,8 @@ export function deliverOrder(data: {
         actorId: data.actorId,
         fromStatus: data.expectedStatus,
         toStatus: data.toStatus,
-        detail: "Equipo entregado al cliente.",
-        createdAt: data.deliveredAt,
+        detail: data.deliveryDetail,
+        createdAt: new Date(data.deliveredAt.getTime() + 1),
       },
     });
     return true;

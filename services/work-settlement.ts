@@ -441,3 +441,14 @@ export async function getAmountDueForTracking(
   const charges = await chargesFor(order);
   return charges?.status === "ready" ? charges.totalCents : null;
 }
+
+/**
+ * Liquidación para registrar el cobro al entregar (HU-33). Solo la usa
+ * services/orders.ts después de comprobar los permisos de la entrega.
+ */
+export async function getChargesForDelivery(
+  orderId: string,
+): Promise<OrderCharges | null> {
+  const order = await settlementRepository.findOrderForSettlement(orderId);
+  return order ? chargesFor(order) : null;
+}

@@ -18,6 +18,7 @@ import { validateEvidencePhotos } from "@/lib/image-validation";
 import { centsToDecimalString, decimalToCents, formatPEN } from "@/lib/money";
 import {
   CREDIT_NOTE_TYPE_LABELS,
+  PAYMENT_METHOD_LABELS,
   STA_RESOLUTION_LABELS,
   type StaShipmentState,
   WARRANTY_CAUSE_LABELS,
@@ -36,6 +37,7 @@ import {
 import type {
   OrderCreateInput,
   OrderEditInput,
+  OrderDeliveryInput,
   OrderFilters,
   OrderReentryInput,
   OrderStatusChangeInput,
@@ -48,7 +50,10 @@ import type {
   StaUserFaultInput,
   WarrantyPurchaseInput,
 } from "@/lib/schemas/order";
-import { STA_MANAGEMENT_REQUIRED } from "@/lib/schemas/order";
+import {
+  PAYMENT_METHOD_REQUIRED,
+  STA_MANAGEMENT_REQUIRED,
+} from "@/lib/schemas/order";
 import * as branchRepository from "@/repositories/branch-repository";
 import * as customerRepository from "@/repositories/customer-repository";
 import * as equipmentTypeRepository from "@/repositories/equipment-type-repository";
@@ -82,6 +87,7 @@ import {
 } from "@/services/order-state-machine";
 import { findOfficialName } from "@/services/decolecta";
 import { getGlobalTariffs } from "@/services/settings";
+import { getChargesForDelivery } from "@/services/work-settlement";
 import {
   clearsSettlement,
   previousStatus,
@@ -737,6 +743,17 @@ export type OrderDetail = {
   /** Reingreso por garantía de servicio aún activo (HU-30, criterio 2). */
   isPriority: boolean;
   /**
+   * Cobro registrado al entregar (HU-33, criterio 4), solo para la vista de
+   * administración; null si aún no se entrega. `method` null = sin cobro.
+   */
+  payment: {
+    amountCents: number;
+    method: string | null;
+    paidAt: Date;
+    branchName: string;
+    takenByName: string;
+  } | null;
+  /**
    * Orden original de este reingreso (HU-30). `canOpen`: el usuario puede ver
    * su detalle (un ADMIN_SUCURSAL solo ve el número si es de otra sucursal).
    */
@@ -918,6 +935,22 @@ export async function getOrderDetail(
             }
           : null,
       isPriority: order.isPriority && activeOrder,
+      payment:
+        isAdminView &&
+        order.paidAmount !== null &&
+        order.paidAt &&
+        order.paidBranch &&
+        order.paymentTakenBy
+          ? {
+              amountCents: decimalToCents(order.paidAmount),
+              method: order.paymentMethod
+                ? PAYMENT_METHOD_LABELS[order.paymentMethod]
+                : null,
+              paidAt: order.paidAt,
+              branchName: order.paidBranch.name,
+              takenByName: order.paymentTakenBy.name,
+            }
+          : null,
       reentryOf: order.originalOrder
         ? linkedOrder(user, order.originalOrder)
         : null,
@@ -1355,17 +1388,28 @@ function isReadyForDelivery(status: OrderStatus): boolean {
   return resolveTransition(status, "DELIVER", "ADMIN").ok;
 }
 
+export const SETTLEMENT_MISSING =
+  "No se puede cobrar: la orden se terminó sin registrar lo ejecutado. Pide al administrador general que deshaga el último cambio para que el técnico lo registre.";
+export const CHARGES_CHANGED =
+  "El total a cobrar cambió mientras registrabas la entrega. Cierra el formulario y revísalo de nuevo.";
+
 /**
- * Registra que el cliente recogió su equipo (HU-15): el administrador de la
- * sucursal donde está la orden o el ADMIN_GENERAL; DEMO nunca. La orden pasa a
- * ENTREGADO con la fecha de entrega, deja de tener prioridad y ya no admite
- * cambios de estado (criterio 4). El cobro se registra en la HU-33.
+ * Registra que el cliente recogió su equipo (HU-15) y su pago (HU-33): el
+ * administrador de la sucursal donde está la orden o el ADMIN_GENERAL; DEMO
+ * nunca. Se cobra el total de la liquidación, calculado aquí (HU-32); si es
+ * mayor a S/ 0 se exige el método de pago y, si es S/ 0, no se pide. La orden
+ * pasa a ENTREGADO, deja de tener prioridad y ya no admite cambios de estado.
+ * El cobro queda con el monto, el método, la fecha, la sucursal y quién cobró.
  */
 export async function deliverOrder(
   user: SessionUser,
   orderId: string,
-  expectedStatus: OrderStatus,
+  input: Pick<
+    OrderDeliveryInput,
+    "expectedStatus" | "expectedTotalCents" | "paymentMethod"
+  >,
 ): Promise<ActionResult<{ deliveredAt: Date }>> {
+  const { expectedStatus } = input;
   const order = await orderRepository.findOrderForUpdate(orderId);
   if (!order) return fail(ORDER_NOT_FOUND);
 
@@ -1377,6 +1421,18 @@ export async function deliverOrder(
   const transition = resolveTransition(order.status, "DELIVER", "ADMIN");
   if (!transition.ok) return fail(NOT_READY_FOR_DELIVERY);
 
+  const charges = await getChargesForDelivery(orderId);
+  if (charges?.status !== "ready") return fail(SETTLEMENT_MISSING);
+  const total = charges.totalCents;
+  if (total !== input.expectedTotalCents) return fail(CHARGES_CHANGED);
+  // Criterio 2: con monto, el pago es obligatorio; criterio 3: con S/ 0, no se pide.
+  const method = total > 0 ? input.paymentMethod : null;
+  if (total > 0 && !method) {
+    return fail(PAYMENT_METHOD_REQUIRED, {
+      paymentMethod: PAYMENT_METHOD_REQUIRED,
+    });
+  }
+
   const deliveredAt = new Date();
   const saved = await orderRepository.deliverOrder({
     orderId,
@@ -1384,6 +1440,18 @@ export async function deliverOrder(
     expectedStatus: order.status,
     toStatus: transition.to,
     deliveredAt,
+    payment: {
+      amount: centsToDecimalString(total),
+      method,
+      branchId: order.branchId,
+    },
+    deliveryDetail:
+      total > 0
+        ? "Equipo entregado al cliente."
+        : "Equipo entregado al cliente. Sin cobro (S/ 0.00).",
+    paymentDetail: method
+      ? `Cobro de ${formatPEN(total)} en ${PAYMENT_METHOD_LABELS[method].toLowerCase()} (${charges.caseLabel.toLowerCase()}).`
+      : null,
   });
   if (!saved) return fail(ORDER_CHANGED);
   return ok({ deliveredAt });

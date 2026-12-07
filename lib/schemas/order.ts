@@ -4,6 +4,7 @@ import {
   Accessory,
   OrderStatus,
   OrderType,
+  PaymentMethod,
   PhysicalCondition,
 } from "@/generated/prisma/enums";
 import { customerFields, refineCustomer } from "@/lib/schemas/customer";
@@ -462,16 +463,33 @@ export type StaCreditNoteInput = z.output<typeof staCreditNoteSchema>;
 export const ACCESSORIES_NOT_CHECKED =
   "Confirma que verificaste el equipo y los accesorios con el cliente.";
 
+export const PAYMENT_METHOD_REQUIRED = "Elige el método de pago.";
+
 /**
- * Registrar la entrega (HU-15). `expectedStatus` es el estado que veía el
- * administrador; la verificación de accesorios es obligatoria (criterio 3).
+ * Registrar la entrega (HU-15) con el cobro (HU-33). `expectedStatus` es el
+ * estado que veía el administrador; la verificación de accesorios es
+ * obligatoria (HU-15, criterio 3). `expectedTotalCents` es el total que vio:
+ * el servidor lo vuelve a calcular y, si cambió, pide revisarlo; nunca cobra
+ * un monto enviado por el navegador. El método de pago se exige si el total
+ * es mayor a S/ 0, lo que solo sabe el servidor (HU-33, criterios 2 y 3).
  */
 export const orderDeliverySchema = z.object({
   expectedStatus: z.enum(OrderStatus, {
     error: "Recarga la página e inténtalo de nuevo.",
   }),
   accessoriesChecked: z.literal(true, { error: ACCESSORIES_NOT_CHECKED }),
+  expectedTotalCents: z
+    .string({ error: "Recarga la página e inténtalo de nuevo." })
+    .regex(/^\d+$/, { error: "Recarga la página e inténtalo de nuevo." })
+    .transform(Number),
+  paymentMethod: z
+    .union([z.enum(PaymentMethod), z.literal("")], {
+      error: PAYMENT_METHOD_REQUIRED,
+    })
+    .transform((method) => method || null),
 });
+
+export type OrderDeliveryInput = z.output<typeof orderDeliverySchema>;
 
 /**
  * Corregir los datos del equipo y la falla de una orden activa (decisión del

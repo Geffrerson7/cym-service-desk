@@ -306,8 +306,41 @@ describe("orderDeliverySchema (HU-15)", () => {
       orderDeliverySchema.safeParse({
         expectedStatus: "LISTO_PARA_ENTREGA",
         accessoriesChecked: true,
+        expectedTotalCents: "33000",
+        paymentMethod: "CASH",
       }).success,
     ).toBe(true);
+  });
+
+  it("lleva el total que vio y el método de pago; sin método queda null (HU-33)", () => {
+    expect(
+      orderDeliverySchema.parse({
+        expectedStatus: "LISTO_PARA_ENTREGA",
+        accessoriesChecked: true,
+        expectedTotalCents: "0",
+        paymentMethod: "",
+      }),
+    ).toEqual({
+      expectedStatus: "LISTO_PARA_ENTREGA",
+      accessoriesChecked: true,
+      expectedTotalCents: 0,
+      paymentMethod: null,
+    });
+    for (const change of [
+      { paymentMethod: "CHEQUE" },
+      { expectedTotalCents: "-1" },
+      { expectedTotalCents: "12.5" },
+    ]) {
+      expect(
+        orderDeliverySchema.safeParse({
+          expectedStatus: "LISTO_PARA_ENTREGA",
+          accessoriesChecked: true,
+          expectedTotalCents: "100",
+          paymentMethod: "CASH",
+          ...change,
+        }).success,
+      ).toBe(false);
+    }
   });
 });
 

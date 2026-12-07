@@ -115,15 +115,13 @@ export async function deliverOrderAction(
   const parsed = orderDeliverySchema.safeParse({
     expectedStatus: formData.get("expectedStatus"),
     accessoriesChecked: formData.get("accessoriesChecked") === "on",
+    expectedTotalCents: text(formData, "expectedTotalCents"),
+    paymentMethod: text(formData, "paymentMethod"),
   });
   if (!parsed.success) return failFromZod(parsed.error);
 
   try {
-    const result = await deliverOrder(
-      user,
-      orderId,
-      parsed.data.expectedStatus,
-    );
+    const result = await deliverOrder(user, orderId, parsed.data);
     if (!result.ok) return result;
   } catch (error) {
     console.error(
