@@ -53,6 +53,14 @@ export const STA_SHIPMENT_LABELS = {
 
 export type StaShipmentState = keyof typeof STA_SHIPMENT_LABELS;
 
+/** Opciones del filtro "Cotización" del listado. */
+export const QUOTE_FILTER_LABELS = {
+  "por-registrar": "Por registrar",
+  "esperando-cliente": "Esperando al cliente",
+  aprobadas: "Aprobadas",
+  rechazadas: "Rechazadas",
+} as const;
+
 /** Respuesta de la marca (HU-19), igual que las opciones del cuadro. */
 export const STA_RESOLUTION_LABELS: Record<StaResolution, string> = {
   WARRANTY_APPROVED: "Garantía aprobada (reparado o cambiado)",

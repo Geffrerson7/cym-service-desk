@@ -11,7 +11,7 @@ import type {
   WarrantyCause,
 } from "@/generated/prisma/enums";
 import { formatOrderNumber } from "@/lib/order-number";
-import type { OrderFilters } from "@/lib/schemas/order";
+import type { OrderFilters, QuoteFilter } from "@/lib/schemas/order";
 
 export type NewServiceOrder = {
   branchId: string;
@@ -287,6 +287,41 @@ export function createReentryOrder(
 /** Alcance del rol: órdenes de una sucursal, de un técnico o todas ({}). */
 export type OrderScope = { branchId?: string; technicianId?: string };
 
+/**
+ * Filtro "Cotización": la de la tienda y la externa de la marca.
+ * - Por registrar: esperando aprobación y sin cotización pendiente.
+ * - Esperando al cliente: la cotización (de la tienda o de la marca) espera
+ *   su respuesta.
+ * - Aprobadas / Rechazadas: el cliente ya respondió.
+ */
+const QUOTE_FILTER_WHERE: Record<QuoteFilter, Prisma.ServiceOrderWhereInput> = {
+  "por-registrar": {
+    status: "ESPERANDO_APROBACION",
+    quotes: { none: { response: "PENDING" } },
+  },
+  "esperando-cliente": {
+    OR: [
+      {
+        status: "ESPERANDO_APROBACION",
+        quotes: { some: { response: "PENDING" } },
+      },
+      { status: "ESPERANDO_APROB_STA", staQuoteResponse: "PENDING" },
+    ],
+  },
+  aprobadas: {
+    OR: [
+      { quotes: { some: { response: "APPROVED" } } },
+      { staQuoteResponse: "APPROVED" },
+    ],
+  },
+  rechazadas: {
+    OR: [
+      { quotes: { some: { response: "REJECTED" } } },
+      { staQuoteResponse: "REJECTED" },
+    ],
+  },
+};
+
 function orderWhere(
   scope: OrderScope,
   filters: OrderFilters,
@@ -300,16 +335,20 @@ function orderWhere(
   // El filtro de sucursal nunca amplía el alcance del rol.
   if (filters.branchId && !scope.branchId) where.branchId = filters.branchId;
 
+  // Los filtros se combinan con el de estado (AND).
+  const and: Prisma.ServiceOrderWhereInput[] = [];
   // HU-18: en ENVIADO_A_STA, sin fecha de envío = "Por enviar"; con fecha =
-  // "En la marca". Se combina con el filtro de estado (AND).
+  // "En la marca".
   if (filters.shipment) {
-    where.AND = [
+    and.push(
       { status: "ENVIADO_A_STA" },
       {
         staSentAt: filters.shipment === "por-enviar" ? null : { not: null },
       },
-    ];
+    );
   }
+  if (filters.quote) and.push(QUOTE_FILTER_WHERE[filters.quote]);
+  if (and.length > 0) where.AND = and;
 
   if (filters.query) {
     const query = filters.query;

@@ -15,10 +15,18 @@ import { Select } from "@/components/ui/select";
 import { Table, TBody, Td, Th, THead } from "@/components/ui/table";
 import { TableLoading } from "@/components/ui/table-loading";
 import { formatLimaDate } from "@/lib/dates";
-import { ORDER_TYPE_LABELS, STA_SHIPMENT_LABELS } from "@/lib/order-labels";
+import {
+  ORDER_TYPE_LABELS,
+  QUOTE_FILTER_LABELS,
+  STA_SHIPMENT_LABELS,
+} from "@/lib/order-labels";
 import { ORDER_STATUS_LIST, orderStatusLabel } from "@/lib/order-status";
 import { parsePageParam } from "@/lib/pagination";
-import { type OrderFilters, orderFiltersSchema } from "@/lib/schemas/order";
+import {
+  type OrderFilters,
+  orderFiltersSchema,
+  QUOTE_FILTERS,
+} from "@/lib/schemas/order";
 import { requireUser, type SessionUser } from "@/services/auth";
 import { listBranchOptions } from "@/services/branches";
 import {
@@ -49,13 +57,14 @@ async function Orders({
   searchParams: PageProps<"/ordenes">["searchParams"];
 }) {
   const [params, user] = await Promise.all([searchParams, requireUser()]);
-  // Filtros en la URL (?buscar=…&estado=…&tipo=…&sucursal=…&envio=…); valores inválidos se ignoran.
+  // Filtros en la URL (?buscar=…&estado=…&tipo=…&sucursal=…&envio=…&cotizacion=…); valores inválidos se ignoran.
   const filters = orderFiltersSchema.parse({
     query: params.buscar,
     status: params.estado,
     type: params.tipo,
     branchId: params.sucursal,
     shipment: params.envio,
+    quote: params.cotizacion,
   });
   const page = parsePageParam(params.pagina);
   const [formOptions, branches] = await Promise.all([
@@ -74,7 +83,8 @@ async function Orders({
     filters.status ||
     filters.type ||
     filters.branchId ||
-    filters.shipment,
+    filters.shipment ||
+    filters.quote,
   );
   // Cambia con cada búsqueda, filtro o página: muestra el spinner de la tabla.
   const resultsKey = JSON.stringify({ ...filters, page });
@@ -132,8 +142,8 @@ async function Orders({
             action="/ordenes"
             className={`grid gap-3 rounded-xl border border-line bg-card p-4 sm:items-end ${
               branches
-                ? "sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_1fr_1fr_auto]"
-                : "sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_1fr_auto]"
+                ? "sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_1fr_1fr_1fr_auto]"
+                : "sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_1fr_1fr_auto]"
             }`}
           >
             {isTechnician ? (
@@ -181,6 +191,20 @@ async function Orders({
               <option value="">Todos</option>
               <option value="por-enviar">{STA_SHIPMENT_LABELS.PENDING}</option>
               <option value="en-la-marca">{STA_SHIPMENT_LABELS.SENT}</option>
+            </Select>
+            {/* La cotización de la tienda o de la marca, según su respuesta. */}
+            <Select
+              id="cotizacion"
+              name="cotizacion"
+              label="Cotización"
+              defaultValue={filters.quote ?? ""}
+            >
+              <option value="">Todas</option>
+              {QUOTE_FILTERS.map((value) => (
+                <option key={value} value={value}>
+                  {QUOTE_FILTER_LABELS[value]}
+                </option>
+              ))}
             </Select>
             {branches ? (
               <Select

@@ -23,6 +23,7 @@ export function listQueryParams(
     tipo: filters.type,
     sucursal: filters.branchId,
     envio: filters.shipment,
+    cotizacion: filters.quote,
     pagina: page > 1 ? String(page) : undefined,
   };
 }
@@ -42,6 +43,7 @@ export function backToListHref(volver: string | string[] | undefined): string {
     "tipo",
     "sucursal",
     "envio",
+    "cotizacion",
     "pagina",
   ]) {
     const value = source.get(key);

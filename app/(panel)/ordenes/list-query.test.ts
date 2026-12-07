@@ -11,6 +11,7 @@ describe("volver al listado sin perder filtros (HU-09, criterio 3)", () => {
         type: "SERVICE",
         branchId: "b1",
         shipment: "por-enviar",
+        quote: "esperando-cliente",
       },
       3,
     );
@@ -20,7 +21,7 @@ describe("volver al listado sin perder filtros (HU-09, criterio 3)", () => {
       ),
     ).toString();
     expect(backToListHref(volver)).toBe(
-      "/ordenes?buscar=rosa&estado=ENVIADO_A_STA&tipo=SERVICE&sucursal=b1&envio=por-enviar&pagina=3",
+      "/ordenes?buscar=rosa&estado=ENVIADO_A_STA&tipo=SERVICE&sucursal=b1&envio=por-enviar&cotizacion=esperando-cliente&pagina=3",
     );
   });
 

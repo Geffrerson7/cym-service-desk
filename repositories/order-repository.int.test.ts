@@ -112,6 +112,7 @@ suite("order-repository (Postgres)", async () => {
     await prisma.orderEvent.deleteMany({ where: { order: where } });
     await prisma.orderPhoto.deleteMany({ where: { order: where } });
     await prisma.settlementItem.deleteMany({ where: { order: where } });
+    await prisma.quote.deleteMany({ where: { order: where } });
     await prisma.serviceOrder.deleteMany({ where });
     await prisma.customer.deleteMany({
       where: { documentNumber: { in: documents } },
@@ -676,6 +677,68 @@ suite("order-repository (Postgres)", async () => {
     await expect(shipmentIds("en-la-marca")).resolves.toEqual([inBrand.id]);
     await expect(
       repo.countOrders(scope, { shipment: "en-la-marca", status: "INGRESADO" }),
+    ).resolves.toBe(0);
+  });
+
+  it("filtra por la cotización de la tienda o de la marca", async () => {
+    const create = async (
+      status: "ESPERANDO_APROBACION" | "ESPERANDO_APROB_STA" | "EN_REPARACION",
+      data: {
+        quote?: "PENDING" | "APPROVED" | "REJECTED";
+        staQuoteResponse?: "PENDING" | "APPROVED" | "REJECTED";
+      } = {},
+    ) => {
+      const order = await repo.createServiceOrder({
+        ...newOrder(randomDni()),
+        status,
+      });
+      if (data.quote) {
+        await prisma.quote.create({
+          data: {
+            orderId: order.id,
+            createdById: ids.admin,
+            response: data.quote,
+          },
+        });
+      }
+      if (data.staQuoteResponse) {
+        await prisma.serviceOrder.update({
+          where: { id: order.id },
+          data: { staQuoteResponse: data.staQuoteResponse },
+        });
+      }
+      return order.id;
+    };
+    const toRegister = await create("ESPERANDO_APROBACION");
+    const waiting = await create("ESPERANDO_APROBACION", { quote: "PENDING" });
+    const waitingBrand = await create("ESPERANDO_APROB_STA", {
+      staQuoteResponse: "PENDING",
+    });
+    const approved = await create("EN_REPARACION", { quote: "APPROVED" });
+    const rejectedBrand = await create("EN_REPARACION", {
+      staQuoteResponse: "REJECTED",
+    });
+    const mine = [toRegister, waiting, waitingBrand, approved, rejectedBrand];
+
+    const scope = { branchId: ids.branch };
+    const page = { skip: 0, take: 200 };
+    // Otras pruebas de esta suite también crean cotizaciones: solo cuentan las de aquí.
+    const quoteIds = async (
+      quote: "por-registrar" | "esperando-cliente" | "aprobadas" | "rechazadas",
+    ) =>
+      (await repo.listOrders(scope, { quote }, page))
+        .map((order) => order.id)
+        .filter((id) => mine.includes(id))
+        .sort();
+    await expect(quoteIds("por-registrar")).resolves.toEqual([toRegister]);
+    await expect(quoteIds("esperando-cliente")).resolves.toEqual(
+      [waiting, waitingBrand].sort(),
+    );
+    await expect(quoteIds("aprobadas")).resolves.toEqual([approved]);
+    await expect(quoteIds("rechazadas")).resolves.toEqual([rejectedBrand]);
+    // Se combina con los demás filtros (AND).
+    await expect(
+      repo.countOrders(scope, { quote: "aprobadas", status: "INGRESADO" }),
     ).resolves.toBe(0);
   });
 
