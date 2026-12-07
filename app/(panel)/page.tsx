@@ -21,6 +21,7 @@ import {
   getDashboardPending,
   getDashboardStale,
   getDashboardStatuses,
+  getDashboardTechnicians,
   getDashboardTrend,
   parseTrendPeriod,
   STALE_DAYS,
@@ -101,10 +102,11 @@ const DELAY = [
 ] as const;
 
 /**
- * Panel del administrador general y de DEMO (HU-36). La cabecera y el filtro
- * salen al instante; cada bloque carga sus datos por separado (con su propio
- * <Suspense> y spinner), así los gráficos, que son lo más pesado, no frenan
- * al resto.
+ * Panel de inicio: el administrador general y DEMO (HU-36), con filtro por
+ * sucursal, y el administrador de sucursal (HU-37), solo con la suya. La
+ * cabecera y el filtro salen al instante; cada bloque carga sus datos por
+ * separado (con su propio <Suspense> y spinner), así los gráficos, que son lo
+ * más pesado, no frenan al resto.
  */
 function GeneralDashboardView({
   user,
@@ -115,9 +117,7 @@ function GeneralDashboardView({
   access: DashboardAccess;
   period: TrendPeriod;
 }) {
-  const branchName = access.branches.find(
-    (branch) => branch.id === access.branchId,
-  )?.name;
+  const { branchName } = access;
   // Al cambiar de sucursal o de período, el bloque vuelve a mostrar su spinner.
   const branchKey = access.branchId ?? "todas";
 
@@ -137,46 +137,49 @@ function GeneralDashboardView({
         </div>
       </section>
 
-      <Form
-        action="/"
-        // Se vuelve a montar al cambiar el filtro: el campo toma el valor de la URL.
-        key={branchKey}
-        className={`flex flex-col gap-3 rounded-xl border border-line bg-card p-4 motion-safe:animate-rise-in sm:flex-row sm:items-end ${DELAY[1]}`}
-      >
-        {/* Cambiar de sucursal conserva el período de los gráficos. */}
-        {period !== "8s" ? (
-          <input type="hidden" name="periodo" value={period} />
-        ) : null}
-        <div className="sm:w-72">
-          <Select
-            id="sucursal"
-            name="sucursal"
-            label="Sucursal"
-            defaultValue={access.branchId ?? ""}
-          >
-            <option value="">Todas las sucursales</option>
-            {access.branches.map((branch) => (
-              <option key={branch.id} value={branch.id}>
-                {branch.name}
-              </option>
-            ))}
-          </Select>
-        </div>
-        <div className="flex gap-2">
-          <FormSubmitButton pendingLabel="Cargando…">
-            <FilterIcon className="size-4" />
-            Ver
-          </FormSubmitButton>
-          {access.branchId ? (
-            <Link
-              href={period === "8s" ? "/" : `/?periodo=${period}`}
-              className={buttonClassName("ghost")}
-            >
-              Ver todas
-            </Link>
+      {/* Solo el administrador general (y DEMO) elige la sucursal. */}
+      {access.canChooseBranch ? (
+        <Form
+          action="/"
+          // Se vuelve a montar al cambiar el filtro: el campo toma el valor de la URL.
+          key={branchKey}
+          className={`flex flex-col gap-3 rounded-xl border border-line bg-card p-4 motion-safe:animate-rise-in sm:flex-row sm:items-end ${DELAY[1]}`}
+        >
+          {/* Cambiar de sucursal conserva el período de los gráficos. */}
+          {period !== "8s" ? (
+            <input type="hidden" name="periodo" value={period} />
           ) : null}
-        </div>
-      </Form>
+          <div className="sm:w-72">
+            <Select
+              id="sucursal"
+              name="sucursal"
+              label="Sucursal"
+              defaultValue={access.branchId ?? ""}
+            >
+              <option value="">Todas las sucursales</option>
+              {access.branches.map((branch) => (
+                <option key={branch.id} value={branch.id}>
+                  {branch.name}
+                </option>
+              ))}
+            </Select>
+          </div>
+          <div className="flex gap-2">
+            <FormSubmitButton pendingLabel="Cargando…">
+              <FilterIcon className="size-4" />
+              Ver
+            </FormSubmitButton>
+            {access.branchId ? (
+              <Link
+                href={period === "8s" ? "/" : `/?periodo=${period}`}
+                className={buttonClassName("ghost")}
+              >
+                Ver todas
+              </Link>
+            ) : null}
+          </div>
+        </Form>
+      ) : null}
 
       <Suspense
         key={`cobrado-${branchKey}`}
@@ -220,13 +223,26 @@ function GeneralDashboardView({
         <StaleBlock access={access} />
       </Suspense>
 
+      {/* HU-37, criterio 3: la carga de cada técnico de la sucursal. */}
+      {access.branchId ? (
+        <Suspense
+          key={`tecnicos-${branchKey}`}
+          fallback={<BlockLoading label="Cargando la carga de los técnicos…" />}
+        >
+          <TechniciansBlock access={access} />
+        </Suspense>
+      ) : null}
+
       <section
         aria-labelledby="graficos-titulo"
         className="flex flex-col gap-3"
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <SectionTitle id="graficos-titulo">Evolución</SectionTitle>
-          <PeriodSwitch active={period} branchId={access.branchId} />
+          <PeriodSwitch
+            active={period}
+            branchId={access.canChooseBranch ? access.branchId : null}
+          />
         </div>
         <Suspense
           key={`evolucion-${branchKey}-${period}`}
@@ -331,31 +347,93 @@ async function PaymentsBlock({ access }: { access: DashboardAccess }) {
             className="font-display text-3xl font-semibold text-fg"
           />
         </div>
-        <div
-          className={`flex flex-col gap-2 p-6 sm:col-span-2 lg:col-span-1 ${CARD} ${DELAY[3]}`}
-        >
-          <p className="text-sm font-medium tracking-widest text-fg-muted uppercase">
-            Este mes, por sucursal
-          </p>
-          {payments.byBranch.length === 0 ? (
-            <p className="text-sm text-fg-muted">Sin cobros todavía.</p>
-          ) : (
-            <dl className="flex flex-col divide-y divide-line">
-              {payments.byBranch.map((row) => (
-                <div
-                  key={row.name}
-                  className="flex items-baseline justify-between gap-4 py-2"
-                >
-                  <dt className="text-fg">{row.name}</dt>
-                  <dd className="font-mono text-fg">
-                    <CountUp value={row.cents} format="pen" />
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          )}
-        </div>
+        {/* El administrador de sucursal solo ve la suya (HU-37, criterio 5). */}
+        {access.canChooseBranch ? (
+          <div
+            className={`flex flex-col gap-2 p-6 sm:col-span-2 lg:col-span-1 ${CARD} ${DELAY[3]}`}
+          >
+            <p className="text-sm font-medium tracking-widest text-fg-muted uppercase">
+              Este mes, por sucursal
+            </p>
+            {payments.byBranch.length === 0 ? (
+              <p className="text-sm text-fg-muted">Sin cobros todavía.</p>
+            ) : (
+              <dl className="flex flex-col divide-y divide-line">
+                {payments.byBranch.map((row) => (
+                  <div
+                    key={row.name}
+                    className="flex items-baseline justify-between gap-4 py-2"
+                  >
+                    <dt className="text-fg">{row.name}</dt>
+                    <dd className="font-mono text-fg">
+                      <CountUp value={row.cents} format="pen" />
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+          </div>
+        ) : null}
       </div>
+    </section>
+  );
+}
+
+/** Carga de cada técnico activo de la sucursal (HU-37, criterio 3). */
+async function TechniciansBlock({ access }: { access: DashboardAccess }) {
+  const technicians = await getDashboardTechnicians(access);
+  if (!technicians) return null;
+  const max = Math.max(1, ...technicians.map((row) => row.activeOrders));
+  return (
+    <section
+      aria-labelledby="tecnicos-titulo"
+      className={`flex flex-col gap-4 p-6 ${CARD}`}
+    >
+      <SectionTitle id="tecnicos-titulo">Carga de los técnicos</SectionTitle>
+      {technicians.length === 0 ? (
+        <EmptyBox>No hay técnicos activos en esta sucursal.</EmptyBox>
+      ) : (
+        <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {technicians.map((technician, index) => (
+            <li key={technician.id}>
+              <Link
+                href={`/tecnicos/${technician.id}`}
+                className="flex min-h-11 flex-col gap-3 rounded-xl border border-line p-4 transition-colors hover:border-accent-ink hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                <span className="flex items-start justify-between gap-4">
+                  <span className="flex flex-col">
+                    <span className="font-medium text-fg">
+                      {technician.name}
+                    </span>
+                    <span className="text-sm text-fg-muted">
+                      {technician.priorityOrders > 0
+                        ? `${technician.priorityOrders} con prioridad`
+                        : "Sin reingresos con prioridad"}
+                    </span>
+                  </span>
+                  <span className="text-right">
+                    <CountUp
+                      value={technician.activeOrders}
+                      delayMs={300 + index * 60}
+                      className="block font-display text-2xl font-semibold text-fg"
+                    />
+                    <span className="text-xs text-fg-muted">activas</span>
+                  </span>
+                </span>
+                <span className="h-1 overflow-hidden rounded-full bg-muted">
+                  <span
+                    className="block h-full origin-left rounded-full bg-chart-1 motion-safe:animate-bar-grow-x"
+                    style={{
+                      width: `${(technician.activeOrders / max) * 100}%`,
+                      animationDelay: `${350 + index * 60}ms`,
+                    }}
+                  />
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   );
 }

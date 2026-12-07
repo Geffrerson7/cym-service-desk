@@ -86,3 +86,43 @@ export function findDeliveredSince(scope: DashboardScope, since: Date) {
     select: { deliveredAt: true },
   });
 }
+
+/**
+ * Técnicos activos de una sucursal con sus órdenes activas asignadas y, de
+ * ellas, las que tienen prioridad (reingresos por garantía de servicio).
+ */
+export async function listTechnicianLoad(
+  branchId: string,
+  finalStatuses: readonly OrderStatus[],
+) {
+  const active = { status: { notIn: [...finalStatuses] } };
+  const [technicians, priority] = await Promise.all([
+    prisma.user.findMany({
+      where: { role: "TECNICO", isActive: true, branchId },
+      select: {
+        id: true,
+        name: true,
+        _count: { select: { assignedOrders: { where: active } } },
+      },
+    }),
+    prisma.serviceOrder.groupBy({
+      by: ["technicianId"],
+      where: {
+        ...active,
+        branchId,
+        isPriority: true,
+        technicianId: { not: null },
+      },
+      _count: { _all: true },
+    }),
+  ]);
+  const priorityById = new Map(
+    priority.map((row) => [row.technicianId, row._count._all]),
+  );
+  return technicians.map((technician) => ({
+    id: technician.id,
+    name: technician.name,
+    activeOrders: technician._count.assignedOrders,
+    priorityOrders: priorityById.get(technician.id) ?? 0,
+  }));
+}

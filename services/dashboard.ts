@@ -151,29 +151,54 @@ export type DashboardLink = { label: string; count: number; href: string };
  */
 export type DashboardAccess = {
   readonly branchId: string | null;
+  /** Nombre de la sucursal del panel; null = todas las sucursales. */
+  readonly branchName: string | null;
   readonly scope: dashboardRepository.DashboardScope;
-  /** Sucursales del filtro. */
+  /** Puede elegir la sucursal (administrador general y DEMO). */
+  readonly canChooseBranch: boolean;
+  /** Sucursales del filtro (vacío si no puede elegir). */
   readonly branches: { id: string; name: string }[];
 };
 
 /**
- * Panel de inicio del administrador general (HU-36): todas las sucursales,
- * con filtro opcional por sucursal. DEMO lo ve igual (solo lectura, con los
- * datos ficticios). null para los demás roles.
+ * Acceso al panel de inicio:
+ * - Administrador general (HU-36): todas las sucursales, con filtro opcional
+ *   por sucursal. DEMO lo ve igual (solo lectura, con los datos ficticios).
+ * - Administrador de sucursal (HU-37): siempre y solo su sucursal; la
+ *   sucursal que llegue en la URL se ignora (criterio 5).
+ * null para los demás roles.
  */
 export async function getDashboardAccess(
   user: SessionUser,
   requestedBranchId: string | undefined,
 ): Promise<DashboardAccess | null> {
+  if (user.role === "ADMIN_SUCURSAL") {
+    if (!user.branchId) return null;
+    return {
+      branchId: user.branchId,
+      branchName: user.branchName,
+      scope: { branchId: user.branchId },
+      canChooseBranch: false,
+      branches: [],
+    };
+  }
   if (user.role !== "ADMIN_GENERAL" && user.role !== "DEMO") return null;
   const branchOptions = await branchRepository.listBranchOptions();
-  const branchId =
-    branchOptions.find((branch) => branch.id === requestedBranchId)?.id ?? null;
+  const branch = branchOptions.find(
+    (option) => option.id === requestedBranchId,
+  );
   return {
-    branchId,
-    scope: branchId ? { branchId } : {},
+    branchId: branch?.id ?? null,
+    branchName: branch?.name ?? null,
+    scope: branch ? { branchId: branch.id } : {},
+    canChooseBranch: true,
     branches: branchOptions.map(({ id, name }) => ({ id, name })),
   };
+}
+
+/** Sucursal que se agrega a los enlaces al listado (solo si se eligió una). */
+function linkBranch(access: DashboardAccess): string | null {
+  return access.canChooseBranch ? access.branchId : null;
 }
 
 function ordersHref(
@@ -300,7 +325,7 @@ export async function getDashboardPending(
   return PENDING_FILTERS.map(([label, , params], index) => ({
     label,
     count: counts[index],
-    href: ordersHref(params, access.branchId),
+    href: ordersHref(params, linkBranch(access)),
   }));
 }
 
@@ -318,7 +343,7 @@ export async function getDashboardStatuses(
       status: row.status,
       label: orderStatusLabel(row.status),
       count: row._count._all,
-      href: ordersHref({ estado: row.status }, access.branchId),
+      href: ordersHref({ estado: row.status }, linkBranch(access)),
     }))
     .sort((a, b) => b.count - a.count);
 }
@@ -433,4 +458,33 @@ export async function getDashboardTrend(
       ...totals[index],
     })),
   };
+}
+
+// ── Carga de los técnicos (HU-37, criterio 3) ─────────────────
+
+export type DashboardTechnicianLoad = {
+  id: string;
+  name: string;
+  /** Órdenes activas asignadas. */
+  activeOrders: number;
+  /** De ellas, reingresos por garantía de servicio con prioridad. */
+  priorityOrders: number;
+}[];
+
+/**
+ * Técnicos activos de la sucursal del panel con su carga, del más cargado al
+ * menos. null si el panel no está en una sucursal (todas las sucursales).
+ */
+export async function getDashboardTechnicians(
+  access: DashboardAccess,
+): Promise<DashboardTechnicianLoad | null> {
+  if (!access.branchId) return null;
+  const technicians = await dashboardRepository.listTechnicianLoad(
+    access.branchId,
+    FINAL_STATUS_LIST,
+  );
+  return technicians.sort(
+    (a, b) =>
+      b.activeOrders - a.activeOrders || a.name.localeCompare(b.name, "es"),
+  );
 }

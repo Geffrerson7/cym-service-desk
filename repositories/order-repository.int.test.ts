@@ -680,6 +680,59 @@ suite("order-repository (Postgres)", async () => {
     ).resolves.toBe(0);
   });
 
+  it("carga de los técnicos de una sucursal con sus prioridades (HU-37)", async () => {
+    const dashboard = await import("@/repositories/dashboard-repository");
+    const finalStatuses = ["ENTREGADO", "CERRADO_NOTA_CREDITO"] as const;
+    // Técnico propio de esta prueba, para que otras órdenes no cuenten.
+    const technicianId = randomUUID();
+    await prisma.user.create({
+      data: {
+        id: technicianId,
+        name: "Técnico Carga",
+        email: `${technicianId}@prueba.test`,
+        role: "TECNICO",
+        branchId: ids.branch,
+      },
+    });
+    try {
+      const assign = async (data: {
+        status?: "ENTREGADO" | "REINGRESO_GARANTIA_SERV";
+        isPriority?: boolean;
+      }) => {
+        const order = await repo.createServiceOrder(newOrder(randomDni()));
+        await prisma.serviceOrder.update({
+          where: { id: order.id },
+          data: { technicianId, ...data },
+        });
+      };
+      await assign({});
+      await assign({ status: "REINGRESO_GARANTIA_SERV", isPriority: true });
+      // Entregada: ya no cuenta como activa.
+      await assign({ status: "ENTREGADO" });
+
+      const load = await dashboard.listTechnicianLoad(
+        ids.branch,
+        finalStatuses,
+      );
+      expect(load.find((row) => row.id === technicianId)).toEqual({
+        id: technicianId,
+        name: "Técnico Carga",
+        activeOrders: 2,
+        priorityOrders: 1,
+      });
+      // De otra sucursal no aparece.
+      await expect(
+        dashboard.listTechnicianLoad(randomUUID(), finalStatuses),
+      ).resolves.toEqual([]);
+    } finally {
+      await prisma.serviceOrder.updateMany({
+        where: { technicianId },
+        data: { technicianId: null },
+      });
+      await prisma.user.delete({ where: { id: technicianId } });
+    }
+  });
+
   it("consultas del panel de inicio por sucursal (HU-36)", async () => {
     const dashboard = await import("@/repositories/dashboard-repository");
     const finalStatuses = ["ENTREGADO", "CERRADO_NOTA_CREDITO"] as const;
