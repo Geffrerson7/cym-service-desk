@@ -275,6 +275,18 @@ export type OrderReentryInput = z.output<typeof orderReentrySchema>;
 export const STA_SHIPMENT_FILTERS = ["por-enviar", "en-la-marca"] as const;
 export type StaShipmentFilter = (typeof STA_SHIPMENT_FILTERS)[number];
 
+/**
+ * Valores del filtro "Cotización" en la URL (?cotizacion=…): la de la tienda
+ * (HU-26/27) y la externa de la marca (HU-28).
+ */
+export const QUOTE_FILTERS = [
+  "por-registrar",
+  "esperando-cliente",
+  "aprobadas",
+  "rechazadas",
+] as const;
+export type QuoteFilter = (typeof QUOTE_FILTERS)[number];
+
 /** Filtros del listado (HU-08). Valores inválidos se ignoran. */
 export const orderFiltersSchema = z.object({
   query: z
@@ -289,6 +301,8 @@ export const orderFiltersSchema = z.object({
   branchId: z.string().min(1).optional().catch(undefined),
   /** HU-18: órdenes en ENVIADO_A_STA sin fecha de envío o ya en la marca. */
   shipment: z.enum(STA_SHIPMENT_FILTERS).optional().catch(undefined),
+  /** Órdenes según su cotización: por registrar, pendiente, aprobada o rechazada. */
+  quote: z.enum(QUOTE_FILTERS).optional().catch(undefined),
 });
 
 export type OrderFilters = z.infer<typeof orderFiltersSchema>;
