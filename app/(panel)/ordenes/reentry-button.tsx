@@ -11,7 +11,11 @@ import {
   useTransition,
 } from "react";
 
-import { RestoreIcon, XIcon } from "@/components/icons/action-icons";
+import {
+  RestoreIcon,
+  SearchIcon,
+  XIcon,
+} from "@/components/icons/action-icons";
 import { OrderStatusBadge } from "@/components/order-status-badge";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -159,6 +163,7 @@ function ReentrySearch({
           disabled={query.trim() === ""}
           pending={isSearching}
         >
+          {isSearching ? null : <SearchIcon className="size-4" />}
           {isSearching ? "Buscando…" : "Buscar"}
         </Button>
         <Button

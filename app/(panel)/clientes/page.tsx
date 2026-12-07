@@ -3,6 +3,7 @@ import Form from "next/form";
 import Link from "next/link";
 import { Suspense } from "react";
 
+import { SearchIcon, XIcon } from "@/components/icons/action-icons";
 import { NoAccess } from "@/components/panel/no-access";
 import { buttonClassName } from "@/components/ui/button";
 import { FormSubmitButton } from "@/components/ui/form-submit-button";
@@ -68,9 +69,13 @@ async function Customers({
           maxLength={80}
         />
         <div className="flex gap-2">
-          <FormSubmitButton pendingLabel="Buscando…">Buscar</FormSubmitButton>
+          <FormSubmitButton pendingLabel="Buscando…">
+            <SearchIcon className="size-4" />
+            Buscar
+          </FormSubmitButton>
           {filters.query ? (
             <Link href="/clientes" className={buttonClassName("ghost")}>
+              <XIcon className="size-4" />
               Limpiar
             </Link>
           ) : null}

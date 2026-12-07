@@ -4,6 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 
+import { FilterIcon, XIcon } from "@/components/icons/action-icons";
 import { OrderPriorityTag } from "@/components/order-priority-tag";
 import { OrderStatusBadge } from "@/components/order-status-badge";
 import { NoAccess } from "@/components/panel/no-access";
@@ -147,6 +148,7 @@ async function Technician({
           />
           <div className="flex gap-2 sm:col-span-3 lg:col-span-1">
             <FormSubmitButton pendingLabel="Filtrando…">
+              <FilterIcon className="size-4" />
               Filtrar
             </FormSubmitButton>
             {isFiltered ? (
@@ -158,6 +160,7 @@ async function Technician({
                 }
                 className={buttonClassName("ghost")}
               >
+                <XIcon className="size-4" />
                 Limpiar
               </Link>
             ) : null}
