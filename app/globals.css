@@ -19,8 +19,12 @@
  *               el cian puro no llega a 3:1 sobre el fondo).
  */
 
-/* Tema claro (por defecto y en impresión) */
-:root {
+/*
+ * Tema claro (por defecto y en impresión). data-theme también funciona en un
+ * bloque, para mostrar algo en el otro tema (vista previa del logo, HU-34).
+ */
+:root,
+[data-theme="light"] {
   color-scheme: light;
 
   --surface: #f3f5f7;
@@ -45,7 +49,7 @@
 
 /* Tema oscuro (solo en pantalla) */
 @media screen {
-  :root[data-theme="dark"] {
+  [data-theme="dark"] {
     color-scheme: dark;
 
     --surface: #0b0f13;
