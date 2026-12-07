@@ -40,5 +40,6 @@ El `ADMIN_GENERAL` puede reemplazar el logo y el ícono desde "Configuración > 
 ## Caché
 
 - Como la marca no depende del usuario, su lectura puede usar `"use cache"` con `cacheTag("brand")`.
+- Los lugares que muestran el logo usan `components/brand/brand-logo.tsx` (`<BrandLogo>`): llama a `await connection()` antes de `getBrand()` y va dentro de `<Suspense>` con un esqueleto. Sin `connection()`, el prerender llenaría la caché en el build y `pnpm build` consultaría la base, lo que en el CI falla. El `<Logo>` de `components/brand/logo.tsx` queda como componente de presentación (lo usa también la vista previa).
 - La Server Action que guarda o restaura llama a `updateTag("brand")` (Next 16: invalida de inmediato, para que el administrador vea su cambio al instante; `revalidateTag` solo fuera de Server Actions). Confirma la API en `node_modules/next/dist/docs/` antes de usarla.
 - Con el plan gratuito de Cloudinary las URLs firmadas (`sign_url`) **no vencen**, así que la URL del logo puede guardarse en la caché `brand` sin riesgo de servir una URL vencida. Al reemplazar o restaurar el logo, `updateTag("brand")` invalida la caché y el archivo anterior se borra de Cloudinary. Si algún día se activa la autenticación por token (de pago), la URL debe vencer **después** de que caduque la caché (`cacheLife`).
