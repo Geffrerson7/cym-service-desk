@@ -3,7 +3,7 @@ import Form from "next/form";
 import Link from "next/link";
 import { Suspense } from "react";
 
-import { FilterIcon, XIcon } from "@/components/icons/action-icons";
+import { FilterIcon, PlusIcon, XIcon } from "@/components/icons/action-icons";
 import { ConfirmActionButton } from "@/components/panel/confirm-action-button";
 import { NoAccess } from "@/components/panel/no-access";
 import { StatusPill } from "@/components/panel/status-pill";
@@ -82,6 +82,7 @@ async function Staff({
               href="/configuracion/sucursales?nueva=1"
               className={buttonClassName("primary")}
             >
+              <PlusIcon className="size-4" />
               Nueva sucursal
             </Link>
           )}
