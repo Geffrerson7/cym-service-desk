@@ -7,17 +7,24 @@ import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog } from "@/components/ui/dialog";
+import { Radio } from "@/components/ui/radio";
 import { useToast } from "@/components/ui/toast";
 import { useFormValidation } from "@/components/ui/use-form-validation";
-import type { OrderStatus } from "@/generated/prisma/enums";
+import type { OrderStatus, PaymentMethod } from "@/generated/prisma/enums";
 import type { ActionResult } from "@/lib/action-result";
+import { formatPEN } from "@/lib/money";
+import { PAYMENT_METHOD_LABELS } from "@/lib/order-labels";
 import { orderDeliverySchema } from "@/lib/schemas/order";
 
 import { deliverOrderAction } from "./actions";
 
+const PAYMENT_METHODS = Object.keys(PAYMENT_METHOD_LABELS) as PaymentMethod[];
+
 /**
- * "Registrar entrega" (HU-15). Antes de confirmar muestra los accesorios
- * registrados al ingreso para verificarlos con el cliente (criterio 3).
+ * "Registrar entrega" (HU-15) con el cobro (HU-33). Antes de confirmar
+ * muestra los accesorios registrados al ingreso para verificarlos con el
+ * cliente y el total de la liquidación; si es mayor a S/ 0, pide el método de
+ * pago. El monto lo calcula el servidor.
  */
 export function DeliverOrderButton({
   orderId,
@@ -25,6 +32,7 @@ export function DeliverOrderButton({
   status,
   accessories,
   hasAccessories,
+  totalCents,
   disabled = false,
 }: {
   orderId: string;
@@ -34,6 +42,8 @@ export function DeliverOrderButton({
   /** Texto de los accesorios ("Cargador, Mouse" o "Sin accesorios"). */
   accessories: string;
   hasAccessories: boolean;
+  /** Total de la liquidación (HU-32); null si no se puede calcular. */
+  totalCents: number | null;
   disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -57,6 +67,7 @@ export function DeliverOrderButton({
           status={status}
           accessories={accessories}
           hasAccessories={hasAccessories}
+          totalCents={totalCents}
           onSuccess={() => {
             close();
             toast.success(`La orden ${orderNumber} quedó entregada.`);
@@ -73,6 +84,7 @@ function DeliverForm({
   status,
   accessories,
   hasAccessories,
+  totalCents,
   onSuccess,
   onCancel,
 }: {
@@ -80,10 +92,13 @@ function DeliverForm({
   status: OrderStatus;
   accessories: string;
   hasAccessories: boolean;
+  totalCents: number | null;
   onSuccess: () => void;
   onCancel: () => void;
 }) {
   const [checked, setChecked] = useState(false);
+  const [method, setMethod] = useState<PaymentMethod | "">("");
+  const charges = totalCents !== null && totalCents > 0;
   const [state, formAction, isPending] = useActionState<
     ActionResult<null> | null,
     FormData
@@ -94,14 +109,28 @@ function DeliverForm({
   }, null);
   const { isValid, errorFor } = useFormValidation(
     orderDeliverySchema,
-    { expectedStatus: status, accessoriesChecked: checked },
+    {
+      expectedStatus: status,
+      accessoriesChecked: checked,
+      expectedTotalCents: String(totalCents ?? 0),
+      paymentMethod: method,
+    },
     state && !state.ok ? state.fieldErrors : undefined,
   );
   const checkError = errorFor("accessoriesChecked");
+  const methodError = errorFor("paymentMethod");
+  // Criterio 2: con monto, sin método no se confirma; sin liquidación, tampoco.
+  const canConfirm =
+    isValid && totalCents !== null && (!charges || method !== "");
 
   return (
     <form action={formAction} className="flex flex-col gap-5" noValidate>
       <input type="hidden" name="expectedStatus" value={status} />
+      <input
+        type="hidden"
+        name="expectedTotalCents"
+        value={String(totalCents ?? 0)}
+      />
 
       <section className="flex flex-col gap-1 rounded-lg bg-muted px-4 py-3">
         <h3 className="text-sm font-medium text-fg">
@@ -131,7 +160,57 @@ function DeliverForm({
         ) : null}
       </div>
 
-      {state && !state.ok && !checkError ? (
+      {totalCents === null ? (
+        <Alert variant="error">
+          No se puede cobrar: la orden se terminó sin registrar lo ejecutado.
+          Pide al administrador general que deshaga el último cambio para que el
+          técnico lo registre.
+        </Alert>
+      ) : (
+        <section className="flex flex-col gap-4 border-t border-line pt-4">
+          <div className="flex items-baseline justify-between gap-4">
+            <h3 className="font-medium text-fg">Total a cobrar</h3>
+            <p className="font-mono text-xl font-semibold text-fg">
+              {formatPEN(totalCents)}
+            </p>
+          </div>
+          {charges ? (
+            <fieldset
+              className="flex flex-col gap-1"
+              aria-describedby={methodError ? "payment-error" : undefined}
+            >
+              <legend className="mb-1 text-sm font-medium text-fg">
+                Método de pago
+              </legend>
+              <div className="grid grid-cols-2 gap-x-4">
+                {PAYMENT_METHODS.map((option) => (
+                  <Radio
+                    key={option}
+                    name="paymentMethod"
+                    value={option}
+                    checked={method === option}
+                    onChange={() => setMethod(option)}
+                    disabled={isPending}
+                  >
+                    {PAYMENT_METHOD_LABELS[option]}
+                  </Radio>
+                ))}
+              </div>
+              {methodError ? (
+                <p id="payment-error" className="text-sm text-danger">
+                  {methodError}
+                </p>
+              ) : null}
+            </fieldset>
+          ) : (
+            <p className="text-sm text-fg-muted">
+              Sin cobro: no hace falta registrar el método de pago.
+            </p>
+          )}
+        </section>
+      )}
+
+      {state && !state.ok && !checkError && !methodError ? (
         <Alert variant="error">{state.error}</Alert>
       ) : null}
 
@@ -139,8 +218,12 @@ function DeliverForm({
         <Button variant="secondary" onClick={onCancel} disabled={isPending}>
           Cancelar
         </Button>
-        <Button type="submit" disabled={!isValid} pending={isPending}>
-          {isPending ? "Guardando…" : "Confirmar entrega"}
+        <Button type="submit" disabled={!canConfirm} pending={isPending}>
+          {isPending
+            ? "Guardando…"
+            : charges
+              ? "Cobrar y entregar"
+              : "Confirmar entrega"}
         </Button>
       </div>
     </form>
