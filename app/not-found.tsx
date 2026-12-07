@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 
-import { Logo } from "@/components/brand/logo";
+import { BrandLogo } from "@/components/brand/brand-logo";
 import { buttonClassName } from "@/components/ui/button";
 
 export const metadata: Metadata = { title: "Página no encontrada" };
@@ -9,7 +9,7 @@ export const metadata: Metadata = { title: "Página no encontrada" };
 export default function NotFound() {
   return (
     <main className="flex min-h-full flex-1 flex-col items-center justify-center gap-6 bg-surface px-4 py-16 text-center">
-      <Logo />
+      <BrandLogo />
       <div>
         <p className="font-mono text-sm text-fg-muted">404</p>
         <h1 className="mt-1 text-2xl font-semibold text-fg">

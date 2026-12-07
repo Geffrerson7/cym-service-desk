@@ -4,7 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { type ReactNode, Suspense } from "react";
 
-import { Logo } from "@/components/brand/logo";
+import { BrandLogo } from "@/components/brand/brand-logo";
 import { NoAccess } from "@/components/panel/no-access";
 import { buttonClassName } from "@/components/ui/button";
 import { CUSTOMER_NAME_LABELS } from "@/lib/customer-document";
@@ -74,7 +74,7 @@ async function Receipt({
       <article className="flex flex-col gap-4 rounded-2xl border border-line bg-card p-6 text-sm text-fg print:rounded-none print:border-0 print:p-0 print:text-xs">
         <header className="flex items-start justify-between gap-4 border-b border-line pb-3">
           <div className="flex flex-col gap-2">
-            <Logo />
+            <BrandLogo />
             <div className="text-xs text-fg-muted">
               <p className="font-medium text-fg">{order.branch.name}</p>
               <p>{order.branch.address}</p>
