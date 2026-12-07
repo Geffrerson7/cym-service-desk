@@ -32,6 +32,7 @@ Los colores de la interfaz salen siempre de estos tokens; no uses `bg-white`, `t
 | `danger` / `danger-fg`    | `bg-danger text-danger-fg`, `text-danger`                   | Acciones destructivas y errores de validación                                                                                                                         |
 | `ring`                    | `focus-visible:ring-ring`                                   | Anillo de foco                                                                                                                                                        |
 | `overlay`                 | `backdrop:bg-overlay`                                       | Fondo semitransparente detrás de los modales (`::backdrop`)                                                                                                           |
+| `chart-1` / `chart-2`     | `fill-chart-1`, `bg-chart-2`                                | **Solo series de gráficos** (panel de inicio): azul y naranja, validados con la skill `dataviz` (daltonismo y contraste ≥ 3:1) en ambos temas. Nunca para texto       |
 
 Si hace falta un token nuevo, agrégalo en `app/globals.css` con valor claro y oscuro (contraste AA) y en esta tabla; no lo resuelvas con un color fijo en el componente. Paleta elegida: **A · "Cian de osciloscopio"** (grafito frío + cian eléctrico). Los valores están en `app/globals.css` y todos los pares de la tabla cumplen AA en ambos temas.
 
@@ -69,7 +70,7 @@ Si hace falta un token nuevo, agrégalo en `app/globals.css` con valor claro y o
 ## Tipografía, idioma y layout
 
 - Fuente de interfaz: Geist (`font-sans`) y Geist Mono (`font-mono`, para números de orden, DNI y montos en tablas), cargadas con `next/font` en `app/layout.tsx`.
-- Fuente de display (`font-display`): **Chakra Petch** (500, 600 y 700), **solo en los titulares de la vitrina** y en el texto del logo, cargada con `next/font/google`. Sus esquinas cortadas en ángulo hacen juego con el trazo del logo. Nunca en tablas, formularios ni en la zona privada. No declares otras fuentes.
+- Fuente de display (`font-display`): **Chakra Petch** (500, 600 y 700), **solo en los titulares de la vitrina**, en las **cifras protagonistas del panel de Inicio** (decisión del cliente) y en el texto del logo, cargada con `next/font/google`. Sus esquinas cortadas en ángulo hacen juego con el trazo del logo. Nunca en tablas, formularios ni en la zona privada. No declares otras fuentes.
 - `<html lang="es-PE">`. Los títulos de página se definen con `metadata` usando la plantilla `"%s | CYM Servicio Técnico"`.
 - **Mobile-first:** la vista pública se abre desde el celular (QR) y debe funcionar desde 360 px de ancho. La zona privada se usa en escritorio y tablet: desde `md:` las tablas, por debajo listas en tarjetas.
 
@@ -116,7 +117,8 @@ Si hace falta un token nuevo, agrégalo en `app/globals.css` con valor claro y o
 
 ## Movimiento y animación
 
-- **Vitrina** = vista pública de seguimiento + inicio de sesión + aviso del modo demo. Es lo único que puede tener efectos llamativos. La zona privada usa el mismo lenguaje visual, sobrio y rápido.
+- **Vitrina** = vista pública de seguimiento + inicio de sesión + aviso del modo demo. Junto con el **panel de Inicio** de la zona privada (decisión del cliente), es lo único que puede tener efectos llamativos. El resto de la zona privada usa el mismo lenguaje visual, sobrio y rápido.
+- **Panel de Inicio:** entrada escalonada (`animate-rise-in` con retraso por bloque), cifras que cuentan desde 0 (`components/count-up.tsx`), barras que crecen desde la base (`animate-bar-grow`, `origin-bottom`) y la línea "Señal" que se dibuja. Solo CSS nativo y JavaScript propio: Motion y GSAP siguen siendo solo de la vitrina.
 - Fases 0–3: solo herramientas nativas (transiciones CSS, View Transitions de React/Next y animaciones ligadas al scroll en CSS).
 - Fases 4–5: están autorizadas **Motion** (`motion`, import desde `motion/react`) y **GSAP** (`gsap` + `@gsap/react`), **solo en componentes de la vitrina**. Three.js, Lenis y otras librerías siguen requiriendo autorización.
 - Toda animación respeta `prefers-reduced-motion` (con `motion-safe:` / `motion-reduce:` en Tailwind o `useReducedMotion`). Anima solo `transform` y `opacity`, nunca propiedades que fuercen el re-layout.

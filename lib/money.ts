@@ -66,6 +66,21 @@ export function formatPEN(cents: number): string {
   return penFormatter.format(cents / 100);
 }
 
+const wholePenFormatter = new Intl.NumberFormat("es-PE", {
+  style: "currency",
+  currency: "PEN",
+  maximumFractionDigits: 0,
+});
+
+/**
+ * Soles redondeados, sin decimales, para los ejes de los gráficos:
+ * 120000 → "S/ 1,200". Los montos que se cobran usan siempre `formatPEN`.
+ */
+export function formatPENWhole(cents: number): string {
+  assertCents(cents);
+  return wholePenFormatter.format(cents / 100);
+}
+
 /** Lanza un error si el valor no son céntimos enteros y no negativos. */
 export function assertCents(cents: number): void {
   if (!Number.isSafeInteger(cents) || cents < 0) {
