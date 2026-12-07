@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   PASSWORD_NEEDS_DIGIT,
   PASSWORD_NEEDS_SPECIAL,
+  PASSWORD_NEEDS_UPPERCASE,
   PASSWORD_TOO_SHORT,
   staffCreateSchema,
   staffPasswordSchema,
@@ -12,7 +13,7 @@ import {
 const valid = {
   name: "Rosa Quispe",
   email: "  Rosa.Quispe@CYM.pe ",
-  password: "clave-segura-1",
+  password: "Clave-segura-1",
   role: "TECNICO",
   branchId: "b1",
 };
@@ -83,26 +84,33 @@ describe("staffPasswordSchema (restablecer contraseña)", () => {
 
   it("exige al menos 8 caracteres", () => {
     expect(errorOf("")).toBe("Ingresa la nueva contraseña.");
-    expect(errorOf("c-1")).toBe(PASSWORD_TOO_SHORT);
-    expect(errorOf("clave-s1")).toBeNull();
+    expect(errorOf("C-1")).toBe(PASSWORD_TOO_SHORT);
+    expect(errorOf("Clave-s1")).toBeNull();
+  });
+
+  it("exige al menos una letra mayúscula", () => {
+    expect(errorOf("clave-segura-1")).toBe(PASSWORD_NEEDS_UPPERCASE);
+    // La Ñ y las mayúsculas con tilde también cuentan.
+    expect(errorOf("ñandú-Ño-1")).toBeNull();
+    expect(errorOf("árbol-Ú-12")).toBeNull();
   });
 
   it("exige al menos un número", () => {
-    expect(errorOf("clave-segura")).toBe(PASSWORD_NEEDS_DIGIT);
+    expect(errorOf("Clave-segura")).toBe(PASSWORD_NEEDS_DIGIT);
   });
 
   it("exige al menos un carácter especial", () => {
-    expect(errorOf("clavesegura1")).toBe(PASSWORD_NEEDS_SPECIAL);
+    expect(errorOf("Clavesegura1")).toBe(PASSWORD_NEEDS_SPECIAL);
     // Las letras con tilde, la ñ y los espacios no cuentan como especiales.
     expect(errorOf("Contraseña 1")).toBe(PASSWORD_NEEDS_SPECIAL);
   });
 
   it.each([
-    "clave-segura-1",
+    "Clave-segura-1",
     "Señal#2026",
-    "abc12345!",
-    "p@ssw0rd",
-    "1234567_",
+    "Abc12345!",
+    "P@ssw0rd",
+    "1234567_A",
   ])("acepta %s", (password) => {
     expect(errorOf(password)).toBeNull();
   });
