@@ -3,7 +3,12 @@ import Form from "next/form";
 import Link from "next/link";
 import { Suspense } from "react";
 
-import { BoardIcon, ListIcon } from "@/components/icons/action-icons";
+import {
+  BoardIcon,
+  ListIcon,
+  SearchIcon,
+  XIcon,
+} from "@/components/icons/action-icons";
 import { OrderPriorityTag } from "@/components/order-priority-tag";
 import { OrderStatusBadge } from "@/components/order-status-badge";
 import { NoAccess } from "@/components/panel/no-access";
@@ -140,24 +145,24 @@ async function Orders({
             // se vuelve a montar y sus campos toman los valores de la URL.
             key={JSON.stringify(filters)}
             action="/ordenes"
-            className={`grid gap-3 rounded-xl border border-line bg-card p-4 sm:items-end ${
-              branches
-                ? "sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_1fr_1fr_1fr_auto]"
-                : "sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_1fr_1fr_auto]"
-            }`}
+            // Dos filas en escritorio: búsqueda, estado y tipo; luego envío,
+            // cotización, sucursal (si aplica) y los botones, a la derecha.
+            className="grid gap-3 rounded-xl border border-line bg-card p-4 sm:grid-cols-2 sm:items-end lg:grid-cols-4"
           >
             {isTechnician ? (
               <input type="hidden" name="vista" value="lista" />
             ) : null}
-            <Input
-              id="buscar"
-              name="buscar"
-              type="search"
-              label="Buscar"
-              placeholder="N.° de orden, DNI, RUC o nombre"
-              defaultValue={filters.query ?? ""}
-              maxLength={80}
-            />
+            <div className="sm:col-span-2">
+              <Input
+                id="buscar"
+                name="buscar"
+                type="search"
+                label="Buscar"
+                placeholder="N.° de orden, DNI, RUC o nombre"
+                defaultValue={filters.query ?? ""}
+                maxLength={80}
+              />
+            </div>
             <Select
               id="estado"
               name="estado"
@@ -222,12 +227,14 @@ async function Orders({
                 ))}
               </Select>
             ) : null}
-            <div className="flex gap-2">
+            <div className="flex gap-2 sm:col-span-2 sm:justify-end lg:col-span-1 lg:col-start-4">
               <FormSubmitButton pendingLabel="Buscando…">
+                <SearchIcon className="size-4" />
                 Buscar
               </FormSubmitButton>
               {isFiltered ? (
                 <Link href={clearHref} className={buttonClassName("ghost")}>
+                  <XIcon className="size-4" />
                   Limpiar
                 </Link>
               ) : null}
