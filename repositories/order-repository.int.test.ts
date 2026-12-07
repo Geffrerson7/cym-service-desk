@@ -680,6 +680,56 @@ suite("order-repository (Postgres)", async () => {
     ).resolves.toBe(0);
   });
 
+  it("consultas del panel de inicio por sucursal (HU-36)", async () => {
+    const dashboard = await import("@/repositories/dashboard-repository");
+    const finalStatuses = ["ENTREGADO", "CERRADO_NOTA_CREDITO"] as const;
+    const scope = { branchId: ids.branch };
+    const active = await repo.createServiceOrder(newOrder(randomDni()));
+    const delivered = await repo.createServiceOrder(newOrder(randomDni()));
+    const paidAt = new Date();
+    await prisma.serviceOrder.update({
+      where: { id: delivered.id },
+      data: {
+        status: "ENTREGADO",
+        deliveredAt: paidAt,
+        paidAt,
+        paidAmount: "45.50",
+        paymentMethod: "CARD",
+        paidBranchId: ids.branch,
+        paymentTakenById: ids.admin,
+      },
+    });
+
+    const byStatus = await dashboard.countActiveByStatus(scope, finalStatuses);
+    expect(byStatus.map((row) => row.status)).not.toContain("ENTREGADO");
+
+    const withLast = await dashboard.findActiveWithLastStatusChange(
+      scope,
+      finalStatuses,
+    );
+    const mine = withLast.find((order) => order.id === active.id);
+    // El registro (CREATED) fija el primer estado.
+    expect(mine?.events).toHaveLength(1);
+    expect(withLast.some((order) => order.id === delivered.id)).toBe(false);
+
+    const since = new Date(paidAt.getTime() - 60_000);
+    const payments = await dashboard.findPaymentsSince(scope, since);
+    expect(
+      payments.map((payment) => [
+        payment.paidAmount?.toFixed(2),
+        payment.paymentMethod,
+        payment.paidBranch?.id,
+      ]),
+    ).toContainEqual(["45.50", "CARD", ids.branch]);
+    // Otra sucursal no ve estos cobros.
+    await expect(
+      dashboard.findPaymentsSince({ branchId: randomUUID() }, since),
+    ).resolves.toEqual([]);
+    await expect(
+      dashboard.findDeliveredSince(scope, since),
+    ).resolves.toContainEqual({ deliveredAt: paidAt });
+  });
+
   it("filtra por la cotización de la tienda o de la marca", async () => {
     const create = async (
       status: "ESPERANDO_APROBACION" | "ESPERANDO_APROB_STA" | "EN_REPARACION",
