@@ -4,6 +4,7 @@ import {
   centsToDecimalString,
   decimalToCents,
   formatPEN,
+  formatPENWhole,
   MAX_DECIMAL_CENTS,
   parseMoneyToCents,
   sanitizeMoneyInput,
@@ -59,6 +60,15 @@ describe("formatPEN", () => {
     // Intl separa "S/" del número con un espacio duro (U+00A0) para que no se partan.
     expect(formatPEN(123450)).toBe("S/ 1,234.50");
     expect(formatPEN(0)).toBe("S/ 0.00");
+  });
+});
+
+describe("formatPENWhole", () => {
+  it("muestra soles sin decimales para los ejes", () => {
+    // Intl separa "S/" del número con un espacio duro (U+00A0).
+    const nbsp = String.fromCharCode(0xa0);
+    expect(formatPENWhole(120000)).toBe(`S/${nbsp}1,200`);
+    expect(formatPENWhole(0)).toBe(`S/${nbsp}0`);
   });
 });
 

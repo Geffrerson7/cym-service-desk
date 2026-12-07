@@ -36,6 +36,9 @@
   --danger: #b3261e;
   --danger-fg: #ffffff;
   --ring: #006b7a;
+  /* Series de los gráficos del panel de inicio (validadas con daltonismo) */
+  --chart-1: #2a78d6;
+  --chart-2: #eb6834;
   /* Fondo detrás de los modales (::backdrop) */
   --overlay: rgb(14 20 25 / 0.55);
 }
@@ -58,6 +61,8 @@
     --danger: #ff8a80;
     --danger-fg: #2a0b08;
     --ring: #5ce3f6;
+    --chart-1: #3987e5;
+    --chart-2: #d95926;
     --overlay: rgb(0 0 0 / 0.7);
   }
 }
@@ -77,6 +82,8 @@
   --color-danger-fg: var(--danger-fg);
   --color-ring: var(--ring);
   --color-overlay: var(--overlay);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
 
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
@@ -104,6 +111,55 @@
     100% {
       stroke-dashoffset: 0;
       opacity: 0;
+    }
+  }
+
+  /*
+   * Panel de Inicio (decisión del cliente): entrada escalonada de cada bloque
+   * y barras que crecen desde su base. Usar siempre con motion-safe:.
+   */
+  --animate-rise-in: rise-in 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  /* Solo desliza (sin partir de transparente): para el contenido principal,
+     así no se retrasa su pintado (LCP). */
+  --animate-slide-in: slide-in 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  --animate-bar-grow: bar-grow 0.8s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  --animate-bar-grow-x: bar-grow-x 0.8s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+
+  @keyframes rise-in {
+    from {
+      opacity: 0;
+      transform: translateY(16px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  @keyframes slide-in {
+    from {
+      transform: translateY(16px);
+    }
+    to {
+      transform: none;
+    }
+  }
+
+  @keyframes bar-grow {
+    from {
+      transform: scaleY(0);
+    }
+    to {
+      transform: scaleY(1);
+    }
+  }
+
+  @keyframes bar-grow-x {
+    from {
+      transform: scaleX(0);
+    }
+    to {
+      transform: scaleX(1);
     }
   }
 
