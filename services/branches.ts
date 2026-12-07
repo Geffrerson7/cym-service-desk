@@ -32,20 +32,22 @@ export type BranchListItem = {
   canEditPrefix: boolean;
 };
 
-/** Una página de sucursales. null si el usuario no puede verlas. */
+/** Una página de sucursales, opcionalmente filtradas por nombre. null si el usuario no puede verlas. */
 export async function listBranches(
   user: SessionUser,
   page: number,
+  query?: string,
 ): Promise<Paginated<BranchListItem> | null> {
   if (!canViewGlobalSettings(user.role)) return null;
   const pagination = paginate({
-    total: await branchRepository.countBranches(),
+    total: await branchRepository.countBranches(query),
     page,
     pageSize: PAGE_SIZE,
   });
   const branches = await branchRepository.listBranchesWithStaffCount({
     skip: pagination.skip,
     take: pagination.pageSize,
+    query,
   });
   return {
     pagination,

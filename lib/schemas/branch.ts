@@ -16,3 +16,16 @@ export const branchSchema = z.object({
 });
 
 export type BranchInput = z.infer<typeof branchSchema>;
+
+/** Búsqueda del listado de sucursales (?buscar=): por nombre, hasta 80 caracteres. */
+export const branchFiltersSchema = z.object({
+  query: z
+    .string()
+    .trim()
+    .max(80)
+    .transform((value) => value || undefined)
+    .optional()
+    .catch(undefined),
+});
+
+export type BranchFilters = z.infer<typeof branchFiltersSchema>;

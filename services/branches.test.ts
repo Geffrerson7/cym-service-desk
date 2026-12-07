@@ -183,4 +183,15 @@ describe("listBranches", () => {
     });
     expect(result?.pagination).toMatchObject({ page: 3, totalPages: 3 });
   });
+  it("filtra por nombre al contar y al listar", async () => {
+    repo.countBranches.mockResolvedValue(1);
+    repo.listBranchesWithStaffCount.mockResolvedValue([]);
+    await listBranches(admin, 1, "centro");
+    expect(repo.countBranches).toHaveBeenCalledWith("centro");
+    expect(repo.listBranchesWithStaffCount).toHaveBeenCalledWith({
+      skip: 0,
+      take: 10,
+      query: "centro",
+    });
+  });
 });

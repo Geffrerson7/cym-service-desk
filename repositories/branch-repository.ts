@@ -2,16 +2,25 @@ import { isUniqueViolation } from "@/db/errors";
 import { prisma } from "@/db/prisma";
 import type { BranchInput } from "@/lib/schemas/branch";
 
-export function countBranches() {
-  return prisma.branch.count();
+/** Filtro por nombre, sin distinguir mayúsculas ni minúsculas. */
+function nameFilter(query: string | undefined) {
+  return query
+    ? { name: { contains: query, mode: "insensitive" as const } }
+    : {};
+}
+
+export function countBranches(query?: string) {
+  return prisma.branch.count({ where: nameFilter(query) });
 }
 
 /** Una página del listado. Orden estable: activas primero, por nombre y por id. */
 export function listBranchesWithStaffCount(page: {
   skip: number;
   take: number;
+  query?: string;
 }) {
   return prisma.branch.findMany({
+    where: nameFilter(page.query),
     orderBy: [{ isActive: "desc" }, { name: "asc" }, { id: "asc" }],
     skip: page.skip,
     take: page.take,

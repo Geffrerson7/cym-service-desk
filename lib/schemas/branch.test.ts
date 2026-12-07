@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { branchSchema } from "@/lib/schemas/branch";
+import { branchFiltersSchema, branchSchema } from "@/lib/schemas/branch";
 import { whatsappSchema } from "@/lib/schemas/common";
 
 const valid = {
@@ -61,6 +61,23 @@ describe("whatsappSchema", () => {
     "rechaza %s (celular peruano de 9 dígitos que empieza con 9)",
     (input) => {
       expect(whatsappSchema.safeParse(input).success).toBe(false);
+    },
+  );
+});
+
+describe("branchFiltersSchema (búsqueda por nombre)", () => {
+  it("recorta la búsqueda", () => {
+    expect(branchFiltersSchema.parse({ query: "  Centro " })).toEqual({
+      query: "Centro",
+    });
+  });
+
+  it.each([undefined, "", "   ", "x".repeat(81)])(
+    "ignora %j: lista todas las sucursales",
+    (query) => {
+      expect(branchFiltersSchema.parse({ query })).toEqual({
+        query: undefined,
+      });
     },
   );
 });
