@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
+import { PlusIcon } from "@/components/icons/action-icons";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { useToast } from "@/components/ui/toast";
@@ -31,6 +32,7 @@ export function NewOrderButton({
   return (
     <>
       <Button disabled={disabled} onClick={() => setOpen(true)}>
+        <PlusIcon className="size-4" />
         Nueva orden
       </Button>
       <Dialog

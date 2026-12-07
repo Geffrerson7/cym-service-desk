@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import { PlusIcon } from "@/components/icons/action-icons";
 import { AvatarEditor } from "@/components/panel/avatar-editor";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -36,6 +37,7 @@ export function CreateStaffButton({
   return (
     <>
       <Button disabled={disabled} onClick={() => setOpen(true)}>
+        <PlusIcon className="size-4" />
         Nueva cuenta
       </Button>
       <Dialog
