@@ -2,10 +2,16 @@ import type { ReactNode } from "react";
 
 import { type ChartScale, niceScale } from "@/lib/chart-scale";
 import { formatPEN, formatPENWhole } from "@/lib/money";
-import type { DashboardTrend, TrendPeriod } from "@/services/dashboard";
+import type {
+  DashboardTrend,
+  TechnicianFinished,
+  TrendPeriod,
+} from "@/services/dashboard";
 
 type Trend = DashboardTrend;
-type Bucket = Trend["buckets"][number];
+
+/** Lo mínimo de un tramo para dibujarlo: su etiqueta corta y la larga. */
+type BucketBase = { label: string; longLabel: string };
 
 /** Cómo se nombra cada tramo según el período de los gráficos. */
 const PERIOD_TEXT: Record<
@@ -158,7 +164,63 @@ export function TrendPaymentsChart({ trend }: { trend: Trend }) {
   );
 }
 
-function ChartCard({
+/**
+ * Órdenes que terminó el técnico por día, semana o mes (HU-38, criterio 3):
+ * una sola serie y sin montos.
+ */
+export function TrendFinishedChart({
+  trend,
+}: {
+  trend: TechnicianFinished["trend"];
+}) {
+  const text = PERIOD_TEXT[trend.period];
+  const scale = niceScale(Math.max(...trend.buckets.map((b) => b.finished)));
+  return (
+    <ChartCard
+      title={`Órdenes terminadas por ${text.unit}`}
+      description={`Las que pasaste a “Listo para entrega” ${text.range}.`}
+      legend={null}
+      scale={scale}
+      formatTick={String}
+      trend={trend}
+      bars={(bucket, index) => (
+        <Bar
+          index={index}
+          value={bucket.finished}
+          max={scale.max}
+          color="bg-chart-1"
+          label={`${bucket.label}: ${bucket.finished} terminadas`}
+        />
+      )}
+      table={
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="text-left text-fg-muted">
+              <th scope="col" className="py-1 font-medium">
+                {text.column}
+              </th>
+              <th scope="col" className="py-1 text-right font-medium">
+                Terminadas
+              </th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-line">
+            {trend.buckets.map((bucket) => (
+              <tr key={bucket.longLabel}>
+                <td className="py-1 text-fg">{bucket.longLabel}</td>
+                <td className="py-1 text-right font-mono text-fg">
+                  {bucket.finished}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      }
+    />
+  );
+}
+
+function ChartCard<B extends BucketBase>({
   title,
   description,
   legend,
@@ -174,8 +236,8 @@ function ChartCard({
   /** Eje vertical: el tope y las marcas, en las unidades del dato. */
   scale: ChartScale;
   formatTick: (value: number) => string;
-  trend: Trend;
-  bars: (bucket: Bucket, index: number) => ReactNode;
+  trend: { period: TrendPeriod; buckets: B[] };
+  bars: (bucket: B, index: number) => ReactNode;
   table: ReactNode;
 }) {
   return (

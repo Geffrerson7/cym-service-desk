@@ -46,12 +46,12 @@ const GENERAL: readonly Role[] = ["ADMIN_GENERAL", "DEMO"];
 // DEMO ve las mismas pantallas que ADMIN_GENERAL (en solo lectura).
 const ENTRIES: readonly NavEntry[] = [
   {
-    // El técnico entra directo a "Mis órdenes" (HU-12, criterio 1).
+    // Panel de inicio de cada rol (HU-36 a HU-38); el técnico también.
     href: "/",
     label: "Inicio",
     icon: "home",
     section: "operation",
-    roles: ADMINS,
+    roles: ALL,
   },
   {
     href: "/ordenes",

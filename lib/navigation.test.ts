@@ -29,10 +29,10 @@ describe("menú según el rol (HU-01, criterio 4)", () => {
     ]);
   });
 
-  it("el técnico solo ve sus órdenes (sin Clientes ni Técnicos)", () => {
-    // Sin "Inicio": al entrar va directo a "Mis órdenes" (HU-12, criterio 1).
-    expect(hrefs("TECNICO")).toEqual(["/ordenes"]);
-    expect(getNavigation("TECNICO")[0]?.label).toBe("Mis órdenes");
+  it("el técnico ve su Inicio y sus órdenes (sin Clientes ni Técnicos)", () => {
+    // HU-38: entra a su propio panel de Inicio; "Mis órdenes" sigue aparte.
+    expect(hrefs("TECNICO")).toEqual(["/", "/ordenes"]);
+    expect(getNavigation("TECNICO")[1]?.label).toBe("Mis órdenes");
   });
 
   it("la cuenta demo ve las mismas pantallas que el administrador general", () => {
