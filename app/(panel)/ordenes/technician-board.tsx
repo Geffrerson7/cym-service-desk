@@ -294,9 +294,17 @@ function BoardColumn({
       {/* El aviso del candado va en su propia línea y puede partirse: en
           columnas angostas nunca se desborda sobre la columna siguiente. */}
       <header className="flex min-w-0 flex-col gap-1.5">
-        <h2 id={titleId} className="flex flex-wrap items-center gap-2">
-          <OrderStatusBadge status={status} wrap />
-          <span className="text-sm font-medium text-fg-muted">
+        {/* El estado ocupa el ancho disponible y se parte si es largo; el
+            contador queda fijo a la derecha. Alto mínimo de dos líneas para
+            que las tarjetas empiecen a la misma altura en todas las columnas. */}
+        <h2
+          id={titleId}
+          className="flex min-h-10 items-start justify-between gap-2"
+        >
+          <span className="min-w-0">
+            <OrderStatusBadge status={status} wrap />
+          </span>
+          <span className="min-w-7 shrink-0 rounded-full border border-line bg-card px-2 py-0.5 text-center font-mono text-xs font-semibold text-fg">
             {count}
             <span className="sr-only"> órdenes</span>
           </span>
