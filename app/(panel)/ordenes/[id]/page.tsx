@@ -5,6 +5,7 @@ import { notFound } from "next/navigation";
 import { type ReactNode, Suspense } from "react";
 
 import { OrderPriorityTag } from "@/components/order-priority-tag";
+import type { OrderStatus } from "@/generated/prisma/enums";
 import { OrderStatusBadge } from "@/components/order-status-badge";
 import { NoAccess } from "@/components/panel/no-access";
 import { Alert } from "@/components/ui/alert";
@@ -27,6 +28,7 @@ import {
   quoteReadyMessage,
   whatsappUrl,
 } from "@/lib/whatsapp";
+import { orderStatusLabel } from "@/lib/order-status";
 import { formatSchedule } from "@/lib/schedule";
 import { requireUser } from "@/services/auth";
 import { ORDER_NO_ACCESS } from "@/services/authorization";
@@ -38,7 +40,7 @@ import {
   listTransferDestinations,
   type OrderDetail,
 } from "@/services/orders";
-import { getOrderQuote } from "@/services/quotes";
+import { getOrderQuote, type OrderQuote } from "@/services/quotes";
 import {
   getOrderCharges,
   getOrderSettlement,
@@ -56,6 +58,7 @@ import { EditOrderButton } from "./edit-order-button";
 import { NoteForm } from "./note-form";
 import { OrderHistory } from "./order-history";
 import { PhotoGallery } from "./photo-gallery";
+import { QuoteButton } from "./quote-button";
 import { QuotePanel } from "./quote-panel";
 import { RevertStatusButton } from "./revert-status-button";
 import { StaReturnButton } from "./sta-return-button";
@@ -124,6 +127,9 @@ async function Detail({
     getOrderSettlement(user, order.id),
     getOrderCharges(user, order.id),
   ]);
+
+  const tabs = detailTabs(order);
+  const activeTab = parseDetailTab(query.pestana, tabs);
 
   return (
     <div className="flex flex-col gap-6">
@@ -196,87 +202,204 @@ async function Detail({
         </div>
       </header>
 
-      <div className="grid gap-6 lg:grid-cols-[2fr_1fr]">
-        <div className="flex flex-col gap-6">
-          <Panel title="Cliente">
-            <Fields>
-              <Field label={CUSTOMER_NAME_LABELS[order.customer.documentType]}>
-                {order.customer.name}
-              </Field>
-              {order.customer.documentNumber ? (
-                <Field label={order.customer.documentType} mono>
-                  {order.customer.documentNumber}
-                </Field>
-              ) : null}
-              {order.customer.whatsapp ? (
-                <Field label="WhatsApp" mono>
-                  {order.customer.whatsapp}
-                </Field>
-              ) : null}
-              {order.customer.documentNumber ? (
-                <Field label="Correo">
-                  {order.customer.email ?? "Sin correo"}
-                </Field>
-              ) : null}
-            </Fields>
-          </Panel>
+      <NextStep
+        order={order}
+        isTechnician={user.role === "TECNICO"}
+        quote={quote}
+        charges={charges}
+        technicians={technicians}
+        whatsappHref={
+          order.permissions.showStaQuoteNotice
+            ? await quoteWhatsappHref(order, true)
+            : quote?.showEditor && quote.quote?.response === "PENDING"
+              ? await quoteWhatsappHref(order)
+              : null
+        }
+      />
 
-          <Panel title="Equipo y falla">
-            <Fields>
-              <Field label="Tipo de equipo">{order.equipment.typeName}</Field>
-              <Field label="Marca">{order.equipment.brand ?? "—"}</Field>
-              <Field label="Modelo">{order.equipment.model ?? "—"}</Field>
-              <Field label="N.° de serie" mono>
-                {order.equipment.serialNumber ?? "—"}
-              </Field>
-            </Fields>
-            <dl>
-              <Field label="Falla reportada">
-                <span className="whitespace-pre-line">
-                  {order.reportedFault}
-                </span>
-              </Field>
-            </dl>
-            {order.permissions.showEdit ? (
-              <EditOrderButton
+      <DetailTabs
+        tabs={tabs}
+        active={activeTab}
+        hrefFor={(tab) => tabHref(tab, query.volver)}
+      />
+
+      <div
+        id="pestana-contenido"
+        aria-labelledby={`pestana-${activeTab}`}
+        className="flex flex-col gap-6"
+      >
+        {activeTab === "resumen" ? (
+          <div className="grid gap-6 lg:grid-cols-[2fr_1fr]">
+            <div className="flex flex-col gap-6">
+              <Panel title="Cliente">
+                <Fields>
+                  <Field
+                    label={CUSTOMER_NAME_LABELS[order.customer.documentType]}
+                  >
+                    {order.customer.name}
+                  </Field>
+                  {order.customer.documentNumber ? (
+                    <Field label={order.customer.documentType} mono>
+                      {order.customer.documentNumber}
+                    </Field>
+                  ) : null}
+                  {order.customer.whatsapp ? (
+                    <Field label="WhatsApp" mono>
+                      {order.customer.whatsapp}
+                    </Field>
+                  ) : null}
+                  {order.customer.documentNumber ? (
+                    <Field label="Correo">
+                      {order.customer.email ?? "Sin correo"}
+                    </Field>
+                  ) : null}
+                </Fields>
+              </Panel>
+
+              <Panel title="Equipo y falla">
+                <Fields>
+                  <Field label="Tipo de equipo">
+                    {order.equipment.typeName}
+                  </Field>
+                  <Field label="Marca">{order.equipment.brand ?? "—"}</Field>
+                  <Field label="Modelo">{order.equipment.model ?? "—"}</Field>
+                  <Field label="N.° de serie" mono>
+                    {order.equipment.serialNumber ?? "—"}
+                  </Field>
+                </Fields>
+                <dl>
+                  <Field label="Falla reportada">
+                    <span className="whitespace-pre-line">
+                      {order.reportedFault}
+                    </span>
+                  </Field>
+                </dl>
+                {order.permissions.showEdit ? (
+                  <EditOrderButton
+                    orderId={order.id}
+                    orderNumber={order.number}
+                    initial={{
+                      equipmentTypeId: order.equipmentTypeId,
+                      brand: order.equipment.brand ?? "",
+                      model: order.equipment.model ?? "",
+                      serialNumber: order.equipment.serialNumber ?? "",
+                      reportedFault: order.reportedFault,
+                    }}
+                    equipmentTypes={equipmentTypes}
+                    disabled={!order.permissions.canEdit}
+                  />
+                ) : null}
+              </Panel>
+            </div>
+
+            <div className="flex flex-col gap-6">
+              <Panel title="Técnico">
+                <p
+                  className={
+                    order.technician ? "font-medium text-fg" : "text-fg-muted"
+                  }
+                >
+                  {order.technician?.name ?? "Sin asignar"}
+                </p>
+                {/* Asignar el primero es un "Próximo paso"; aquí se cambia. */}
+                {order.permissions.showAssign && order.technician ? (
+                  <AssignTechnicianButton
+                    orderId={order.id}
+                    orderNumber={order.number}
+                    current={order.technician}
+                    technicians={technicians}
+                    willStartDiagnosis={false}
+                    disabled={!order.permissions.canAssign}
+                  />
+                ) : null}
+              </Panel>
+
+              <Panel title="Sucursal">
+                <p className="font-medium text-fg">{order.branch.name}</p>
+                <p className="text-sm text-fg-muted">{order.branch.address}</p>
+                <p className="font-mono text-sm text-fg-muted">
+                  WhatsApp {order.branch.whatsapp}
+                </p>
+                <p className="text-sm text-fg-muted">
+                  {formatSchedule(order.branch.schedule)}
+                </p>
+              </Panel>
+
+              {order.trackingPath ? (
+                <TrackingPanel trackingPath={order.trackingPath} />
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+
+        {activeTab === "trabajo" ? (
+          <>
+            {quote ? (
+              <QuotePanel
                 orderId={order.id}
                 orderNumber={order.number}
-                initial={{
-                  equipmentTypeId: order.equipmentTypeId,
-                  brand: order.equipment.brand ?? "",
-                  model: order.equipment.model ?? "",
-                  serialNumber: order.equipment.serialNumber ?? "",
-                  reportedFault: order.reportedFault,
-                }}
-                equipmentTypes={equipmentTypes}
-                disabled={!order.permissions.canEdit}
+                data={quote}
               />
             ) : null}
-          </Panel>
+            {settlement ? (
+              <SettlementPanel
+                orderId={order.id}
+                orderNumber={order.number}
+                settlement={settlement}
+              />
+            ) : null}
+            {charges ? <ChargesPanel charges={charges} /> : null}
+            {order.deliveredAt ? (
+              <DeliveryPanel order={order} deliveredAt={order.deliveredAt} />
+            ) : null}
+            {!quote && !settlement && !charges && !order.deliveredAt ? (
+              <EmptyTab>
+                Todavía no hay cotización, trabajo registrado ni liquidación.
+              </EmptyTab>
+            ) : null}
+          </>
+        ) : null}
 
-          {quote ? (
-            <QuotePanel
-              orderId={order.id}
-              orderNumber={order.number}
-              data={quote}
-              whatsappHref={
-                quote.showEditor && quote.quote?.response === "PENDING"
-                  ? await quoteWhatsappHref(order)
-                  : null
-              }
-            />
-          ) : null}
+        {activeTab === "garantia" ? (
+          <>
+            {order.warranty ? (
+              <Panel title="Garantía">
+                <p className="font-medium text-fg">
+                  {order.warranty.isValid
+                    ? "Garantía vigente"
+                    : order.warranty.exception
+                      ? "Garantía vencida · Excepción aprobada por la marca"
+                      : "Garantía vencida"}
+                </p>
+                <dl className="flex flex-col gap-3">
+                  <Field label="Comprobante" mono>
+                    {order.warranty.purchaseReceipt}
+                  </Field>
+                  <Field label="Fecha de compra">
+                    {order.warranty.purchaseDate}
+                  </Field>
+                  <Field label="Plazo">
+                    {order.warranty.warrantyMonths === 1
+                      ? "1 mes"
+                      : `${order.warranty.warrantyMonths} meses`}
+                  </Field>
+                  <Field label="Vence el">{order.warranty.expiresOn}</Field>
+                </dl>
+                <WarrantyCause order={order} />
+              </Panel>
+            ) : (
+              <EmptyTab>
+                Faltan los datos de compra para saber si la garantía está
+                vigente.
+              </EmptyTab>
+            )}
+            {order.staShipment ? (
+              <StaShipmentPanel order={order} shipment={order.staShipment} />
+            ) : null}
+          </>
+        ) : null}
 
-          {settlement ? (
-            <SettlementPanel
-              orderId={order.id}
-              orderNumber={order.number}
-              settlement={settlement}
-            />
-          ) : null}
-
-          {charges ? <ChargesPanel charges={charges} /> : null}
-
+        {activeTab === "ingreso" ? (
           <Panel title="Accesorios y estado físico">
             <dl className="flex flex-col gap-4">
               <Field label="Accesorios">
@@ -295,7 +418,9 @@ async function Detail({
             </dl>
             <PhotosBlock order={order} />
           </Panel>
+        ) : null}
 
+        {activeTab === "historial" ? (
           <Panel title="Historial">
             {order.permissions.canAddNote ? (
               <div className="border-b border-line pb-4">
@@ -304,152 +429,444 @@ async function Detail({
             ) : null}
             <OrderHistory events={order.events} />
           </Panel>
-        </div>
-
-        <div className="flex flex-col gap-6">
-          <Panel title="Técnico">
-            <p
-              className={
-                order.technician ? "font-medium text-fg" : "text-fg-muted"
-              }
-            >
-              {order.technician?.name ?? "Sin asignar"}
-            </p>
-            {order.permissions.showAssign ? (
-              <AssignTechnicianButton
-                orderId={order.id}
-                orderNumber={order.number}
-                current={order.technician}
-                technicians={technicians}
-                willStartDiagnosis={order.status === "INGRESADO"}
-                disabled={!order.permissions.canAssign}
-              />
-            ) : null}
-          </Panel>
-
-          {order.warranty ? (
-            <Panel title="Garantía">
-              <p className="font-medium text-fg">
-                {order.warranty.isValid
-                  ? "Garantía vigente"
-                  : order.warranty.exception
-                    ? "Garantía vencida · Excepción aprobada por la marca"
-                    : "Garantía vencida"}
-              </p>
-              <dl className="flex flex-col gap-3">
-                <Field label="Comprobante" mono>
-                  {order.warranty.purchaseReceipt}
-                </Field>
-                <Field label="Fecha de compra">
-                  {order.warranty.purchaseDate}
-                </Field>
-                <Field label="Plazo">
-                  {order.warranty.warrantyMonths === 1
-                    ? "1 mes"
-                    : `${order.warranty.warrantyMonths} meses`}
-                </Field>
-                <Field label="Vence el">{order.warranty.expiresOn}</Field>
-              </dl>
-              <WarrantyCause order={order} />
-            </Panel>
-          ) : order.permissions.showWarrantyPurchase ? (
-            <Panel title="Garantía">
-              <p className="text-sm text-fg-muted">
-                Faltan los datos de compra para saber si la garantía está
-                vigente.
-              </p>
-              <WarrantyPurchaseButton
-                orderId={order.id}
-                orderNumber={order.number}
-                intakeDate={toLimaPlainDate(order.receivedAt)}
-                disabled={!order.permissions.canWarrantyPurchase}
-              />
-            </Panel>
-          ) : null}
-
-          {order.staShipment ? (
-            <StaShipmentPanel
-              order={order}
-              shipment={order.staShipment}
-              whatsappHref={
-                order.permissions.showStaQuoteNotice
-                  ? await quoteWhatsappHref(order, true)
-                  : null
-              }
-            />
-          ) : null}
-
-          {order.deliveredAt ? (
-            <Panel title="Entrega">
-              <p className="text-fg">
-                Entregado el{" "}
-                <time dateTime={order.deliveredAt.toISOString()}>
-                  {formatLimaDateTime(order.deliveredAt)}
-                </time>
-              </p>
-              {order.payment ? (
-                <dl className="flex flex-col gap-3 border-t border-line pt-4">
-                  <Field label="Monto cobrado" mono>
-                    {formatPEN(order.payment.amountCents)}
-                  </Field>
-                  <Field label="Método de pago">
-                    {order.payment.method ?? "Sin cobro"}
-                  </Field>
-                  <Field label="Fecha del cobro">
-                    <time dateTime={order.payment.paidAt.toISOString()}>
-                      {formatLimaDateTime(order.payment.paidAt)}
-                    </time>
-                  </Field>
-                  <Field label="Sucursal donde se cobró">
-                    {order.payment.branchName}
-                  </Field>
-                  <Field label="Registrado por">
-                    {order.payment.takenByName}
-                  </Field>
-                </dl>
-              ) : null}
-            </Panel>
-          ) : order.permissions.showDeliver ? (
-            <Panel title="Entrega">
-              <p className="text-sm text-fg-muted">
-                El equipo está listo. Registra la entrega cuando el cliente lo
-                recoja.
-              </p>
-              <DeliverOrderButton
-                orderId={order.id}
-                orderNumber={order.number}
-                status={order.status}
-                accessories={describeAccessories(
-                  order.accessories,
-                  order.accessoriesOther,
-                )}
-                hasAccessories={order.accessories.length > 0}
-                totalCents={
-                  charges?.status === "ready" ? charges.totalCents : null
-                }
-                disabled={!order.permissions.canDeliver}
-              />
-            </Panel>
-          ) : null}
-
-          {order.trackingPath ? (
-            <TrackingPanel trackingPath={order.trackingPath} />
-          ) : null}
-
-          <Panel title="Sucursal">
-            <p className="font-medium text-fg">{order.branch.name}</p>
-            <p className="text-sm text-fg-muted">{order.branch.address}</p>
-            <p className="font-mono text-sm text-fg-muted">
-              WhatsApp {order.branch.whatsapp}
-            </p>
-            <p className="text-sm text-fg-muted">
-              {formatSchedule(order.branch.schedule)}
-            </p>
-          </Panel>
-        </div>
+        ) : null}
       </div>
     </div>
   );
+}
+
+// ── Pestañas del detalle ───────────────────────────────────────
+
+type DetailTab = "resumen" | "trabajo" | "garantia" | "ingreso" | "historial";
+
+const TAB_LABELS: Record<DetailTab, string> = {
+  resumen: "Resumen",
+  trabajo: "Trabajo y cobro",
+  garantia: "Garantía",
+  ingreso: "Ingreso",
+  historial: "Historial",
+};
+
+/** Pestañas de la orden: "Garantía" solo en el camino de garantía. */
+function detailTabs(order: OrderDetail): DetailTab[] {
+  const warranty =
+    order.type === "WARRANTY" ||
+    order.warranty !== null ||
+    order.staShipment !== null;
+  return [
+    "resumen",
+    "trabajo",
+    ...(warranty ? (["garantia"] as const) : []),
+    "ingreso",
+    "historial",
+  ];
+}
+
+/** Pestaña de la URL (?pestana=…); si no existe para esta orden, "Resumen". */
+function parseDetailTab(
+  value: string | string[] | undefined,
+  tabs: readonly DetailTab[],
+): DetailTab {
+  const tab = typeof value === "string" ? value : undefined;
+  return tabs.find((item) => item === tab) ?? "resumen";
+}
+
+/** Enlace a una pestaña, conservando el regreso al listado (?volver=…). */
+function tabHref(tab: DetailTab, volver: string | string[] | undefined) {
+  const params = new URLSearchParams();
+  if (tab !== "resumen") params.set("pestana", tab);
+  if (typeof volver === "string") params.set("volver", volver);
+  const query = params.toString();
+  return query ? `?${query}` : "?";
+}
+
+/**
+ * Pestañas como enlaces: la pestaña va en la URL, así se puede compartir y el
+ * servidor muestra solo su contenido. Mismo estilo que el tablero del técnico.
+ */
+function DetailTabs({
+  tabs,
+  active,
+  hrefFor,
+}: {
+  tabs: readonly DetailTab[];
+  active: DetailTab;
+  hrefFor: (tab: DetailTab) => string;
+}) {
+  return (
+    <nav aria-label="Secciones de la orden" className="overflow-x-auto">
+      {/* La línea va en la lista: así la pestaña activa la tapa sin desbordar. */}
+      <ul className="flex min-w-max gap-1 border-b border-line">
+        {tabs.map((tab) => {
+          const selected = tab === active;
+          return (
+            <li key={tab}>
+              <Link
+                id={`pestana-${tab}`}
+                href={hrefFor(tab)}
+                scroll={false}
+                replace
+                aria-current={selected ? "page" : undefined}
+                className={`-mb-px inline-flex min-h-11 items-center border-b-2 px-4 text-sm font-medium whitespace-nowrap focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface focus-visible:outline-none ${
+                  selected
+                    ? "border-accent-ink text-fg"
+                    : "border-transparent text-fg-muted hover:text-fg"
+                }`}
+              >
+                {TAB_LABELS[tab]}
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </nav>
+  );
+}
+
+function EmptyTab({ children }: { children: ReactNode }) {
+  return (
+    <p className="rounded-2xl border border-dashed border-line p-6 text-center text-sm text-fg-muted">
+      {children}
+    </p>
+  );
+}
+
+/** Entrega y cobro registrados (HU-15 y HU-33, criterio 4). */
+function DeliveryPanel({
+  order,
+  deliveredAt,
+}: {
+  order: OrderDetail;
+  deliveredAt: Date;
+}) {
+  return (
+    <Panel title="Entrega">
+      <p className="text-fg">
+        Entregado el{" "}
+        <time dateTime={deliveredAt.toISOString()}>
+          {formatLimaDateTime(deliveredAt)}
+        </time>
+      </p>
+      {order.payment ? (
+        <dl className="flex flex-col gap-3 border-t border-line pt-4">
+          <Field label="Monto cobrado" mono>
+            {formatPEN(order.payment.amountCents)}
+          </Field>
+          <Field label="Método de pago">
+            {order.payment.method ?? "Sin cobro"}
+          </Field>
+          <Field label="Fecha del cobro">
+            <time dateTime={order.payment.paidAt.toISOString()}>
+              {formatLimaDateTime(order.payment.paidAt)}
+            </time>
+          </Field>
+          <Field label="Sucursal donde se cobró">
+            {order.payment.branchName}
+          </Field>
+          <Field label="Registrado por">{order.payment.takenByName}</Field>
+        </dl>
+      ) : null}
+    </Panel>
+  );
+}
+
+// ── Próximo paso ───────────────────────────────────────────────
+
+/** Estados en los que el técnico mueve la orden desde su tablero. */
+const TECHNICIAN_BOARD_STATUSES: ReadonlySet<OrderStatus> = new Set([
+  "EN_DIAGNOSTICO",
+  "EN_REPARACION",
+  "REINGRESO_GARANTIA_SERV",
+  "DERIVADO_A_SERVICIO",
+]);
+
+/**
+ * La acción que toca según el estado de la orden y el rol, siempre visible
+ * sobre las pestañas. Las acciones secundarias (corregir, quitar, deshacer)
+ * se quedan en su pestaña o en la cabecera.
+ */
+function NextStep({
+  order,
+  isTechnician,
+  quote,
+  charges,
+  technicians,
+  whatsappHref,
+}: {
+  order: OrderDetail;
+  isTechnician: boolean;
+  quote: OrderQuote | null;
+  charges: OrderCharges | null;
+  technicians: Awaited<ReturnType<typeof listAssignableTechnicians>>;
+  /** Aviso de la cotización pendiente (de la tienda o de la marca). */
+  whatsappHref: string | null;
+}) {
+  const step = nextStepContent({
+    order,
+    isTechnician,
+    quote,
+    charges,
+    technicians: technicians ?? [],
+    whatsappHref,
+  });
+  if (!step) return null;
+  return (
+    <section
+      aria-labelledby="proximo-paso"
+      className="flex flex-col gap-3 rounded-2xl border border-line bg-card p-5 sm:flex-row sm:items-center sm:justify-between"
+    >
+      <div className="flex flex-col gap-1">
+        <h2
+          id="proximo-paso"
+          className="text-sm font-medium tracking-wide text-fg-muted uppercase"
+        >
+          {step.final ? "Estado final" : "Próximo paso"}
+        </h2>
+        <p className="text-fg">{step.message}</p>
+      </div>
+      {step.action ? (
+        <div className="flex flex-wrap gap-3 sm:justify-end">{step.action}</div>
+      ) : null}
+    </section>
+  );
+}
+
+function WhatsappNotice({
+  href,
+  disabled,
+}: {
+  href: string;
+  disabled: boolean;
+}) {
+  return disabled ? (
+    <Button variant="secondary" disabled>
+      <ChatIcon className="size-4" />
+      Enviar por WhatsApp
+    </Button>
+  ) : (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className={buttonClassName("secondary")}
+    >
+      <ChatIcon className="size-4" />
+      Enviar por WhatsApp
+      <span className="sr-only"> (se abre en una pestaña nueva)</span>
+    </a>
+  );
+}
+
+function nextStepContent({
+  order,
+  isTechnician,
+  quote,
+  charges,
+  technicians,
+  whatsappHref,
+}: {
+  order: OrderDetail;
+  isTechnician: boolean;
+  quote: OrderQuote | null;
+  charges: OrderCharges | null;
+  technicians: NonNullable<
+    Awaited<ReturnType<typeof listAssignableTechnicians>>
+  >;
+  whatsappHref: string | null;
+}): { message: ReactNode; action: ReactNode | null; final?: boolean } | null {
+  const { permissions: can } = order;
+
+  if (order.status === "ENTREGADO") {
+    const paid = order.payment;
+    return {
+      final: true,
+      message: (
+        <>
+          Entregada
+          {order.deliveredAt
+            ? ` el ${formatLimaDateTime(order.deliveredAt)}`
+            : ""}
+          {paid
+            ? paid.method
+              ? `. Se cobró ${formatPEN(paid.amountCents)} en ${paid.method.toLowerCase()}.`
+              : ". Sin cobro."
+            : "."}
+        </>
+      ),
+      action: null,
+    };
+  }
+  if (order.status === "CERRADO_NOTA_CREDITO") {
+    const note = order.staShipment?.creditNote;
+    return {
+      final: true,
+      message: `Cerrada con nota de crédito${note ? ` (${note.type.toLowerCase()})` : ""}.`,
+      action: null,
+    };
+  }
+
+  if (can.showDeliver) {
+    const total = charges?.status === "ready" ? charges.totalCents : null;
+    return {
+      message:
+        total === null
+          ? "El equipo está listo, pero falta registrar lo ejecutado para calcular el cobro."
+          : `El equipo está listo para que el cliente lo recoja. Total a cobrar: ${formatPEN(total)}.`,
+      action: (
+        <DeliverOrderButton
+          orderId={order.id}
+          orderNumber={order.number}
+          status={order.status}
+          accessories={describeAccessories(
+            order.accessories,
+            order.accessoriesOther,
+          )}
+          hasAccessories={order.accessories.length > 0}
+          totalCents={total}
+          disabled={!can.canDeliver}
+        />
+      ),
+    };
+  }
+
+  if (order.status === "INGRESADO" && can.showAssign && !order.technician) {
+    return {
+      message: "Asigna un técnico para empezar el diagnóstico.",
+      action: (
+        <AssignTechnicianButton
+          orderId={order.id}
+          orderNumber={order.number}
+          current={null}
+          technicians={technicians}
+          willStartDiagnosis
+          disabled={!can.canAssign}
+        />
+      ),
+    };
+  }
+
+  if (can.showWarrantyPurchase && !order.warranty) {
+    return {
+      message:
+        "Registra los datos de compra para saber si la garantía está vigente.",
+      action: (
+        <WarrantyPurchaseButton
+          orderId={order.id}
+          orderNumber={order.number}
+          intakeDate={toLimaPlainDate(order.receivedAt)}
+          disabled={!can.canWarrantyPurchase}
+        />
+      ),
+    };
+  }
+
+  if (order.classifyMoves.length > 0) {
+    return {
+      message:
+        "Revisa el equipo y clasifica la causa de la falla: decide si va a la marca o pasa a servicio técnico.",
+      action: (
+        <ClassifyWarrantyButton
+          order={{ id: order.id, number: order.number, status: order.status }}
+          moves={order.classifyMoves}
+        />
+      ),
+    };
+  }
+
+  const shipment = order.staShipment;
+  if (shipment?.state === "PENDING" && can.showStaShipment) {
+    return {
+      message:
+        "Registra a qué servicio técnico de la marca se envió el equipo.",
+      action: (
+        <StaShipmentButton
+          orderId={order.id}
+          orderNumber={order.number}
+          intakeDate={toLimaPlainDate(order.receivedAt)}
+          current={null}
+          disabled={!can.canStaShipment}
+        />
+      ),
+    };
+  }
+  if (
+    shipment?.state === "SENT" &&
+    can.showStaReturn &&
+    shipment.sentAt !== null
+  ) {
+    return {
+      message: `El equipo está en ${shipment.staName ?? "la marca"}. Registra lo que respondió.`,
+      action: (
+        <StaReturnButton
+          orderId={order.id}
+          orderNumber={order.number}
+          sentAt={shipment.sentAt}
+          suggestedManagementFee={centsToDecimalString(
+            shipment.suggestedManagementFeeCents ?? 0,
+          )}
+          disabled={!can.canStaReturn}
+        />
+      ),
+    };
+  }
+
+  if (order.status === "ESPERANDO_APROBACION") {
+    if (quote?.showEditor && !quote.quote) {
+      return {
+        message:
+          "Registra la cotización para que el cliente la apruebe o la rechace desde su consulta.",
+        action: (
+          <QuoteButton
+            orderId={order.id}
+            orderNumber={order.number}
+            current={null}
+            partsOnly={quote.partsOnly}
+            disabled={!quote.canEdit}
+          />
+        ),
+      };
+    }
+    return {
+      message: quote?.quote
+        ? "Esperando que el cliente apruebe o rechace la cotización."
+        : "Esperando que el administrador registre la cotización.",
+      action: whatsappHref ? (
+        <WhatsappNotice href={whatsappHref} disabled={!quote?.canEdit} />
+      ) : null,
+    };
+  }
+
+  if (order.status === "ESPERANDO_APROB_STA") {
+    return {
+      message:
+        "Esperando que el cliente apruebe o rechace la cotización de la marca.",
+      action:
+        whatsappHref && can.showStaQuoteNotice ? (
+          <WhatsappNotice
+            href={whatsappHref}
+            disabled={!can.canStaQuoteNotice}
+          />
+        ) : null,
+    };
+  }
+
+  if (isTechnician && TECHNICIAN_BOARD_STATUSES.has(order.status)) {
+    return {
+      message: `La orden está en “${orderStatusLabel(order.status)}”. Muévela desde tu tablero.`,
+      action: (
+        <Link href="/ordenes" className={buttonClassName("secondary")}>
+          Ir a Mis órdenes
+        </Link>
+      ),
+    };
+  }
+
+  return {
+    message: order.technician
+      ? `En manos de ${order.technician.name}: “${orderStatusLabel(order.status)}”.`
+      : `La orden está en “${orderStatusLabel(order.status)}”.`,
+    action: null,
+  };
 }
 
 /**
@@ -535,12 +952,9 @@ function BackLink({ href }: { href: string }) {
 function StaShipmentPanel({
   order,
   shipment,
-  whatsappHref,
 }: {
   order: OrderDetail;
   shipment: NonNullable<OrderDetail["staShipment"]>;
-  /** Aviso de la cotización de la marca pendiente; null si no aplica. */
-  whatsappHref: string | null;
 }) {
   const registered =
     shipment.staName && shipment.sentAt
@@ -562,8 +976,7 @@ function StaShipmentPanel({
         </dl>
       ) : (
         <p className="text-sm text-fg-muted">
-          Registra el servicio técnico autorizado y la fecha cuando el equipo
-          salga a la marca.
+          Todavía no se registra el envío a la marca.
         </p>
       )}
       {shipment.resolution ? (
@@ -613,48 +1026,15 @@ function StaShipmentPanel({
           ) : null}
         </dl>
       ) : null}
-      {order.permissions.showStaQuoteNotice && whatsappHref ? (
-        order.permissions.canStaQuoteNotice ? (
-          <a
-            href={whatsappHref}
-            target="_blank"
-            rel="noopener noreferrer"
-            className={buttonClassName("secondary", "self-start")}
-          >
-            <ChatIcon className="size-4" />
-            Enviar por WhatsApp
-            <span className="sr-only"> (se abre en una pestaña nueva)</span>
-          </a>
-        ) : (
-          <Button variant="secondary" disabled className="self-start">
-            <ChatIcon className="size-4" />
-            Enviar por WhatsApp
-          </Button>
-        )
-      ) : null}
-      {order.permissions.showStaShipment || order.permissions.showStaReturn ? (
-        <div className="flex flex-wrap gap-3">
-          {order.permissions.showStaReturn && registered ? (
-            <StaReturnButton
-              orderId={order.id}
-              orderNumber={order.number}
-              sentAt={registered.sentAt}
-              suggestedManagementFee={centsToDecimalString(
-                order.staShipment?.suggestedManagementFeeCents ?? 0,
-              )}
-              disabled={!order.permissions.canStaReturn}
-            />
-          ) : null}
-          {order.permissions.showStaShipment ? (
-            <StaShipmentButton
-              orderId={order.id}
-              orderNumber={order.number}
-              intakeDate={toLimaPlainDate(order.receivedAt)}
-              current={registered}
-              disabled={!order.permissions.canStaShipment}
-            />
-          ) : null}
-        </div>
+      {/* Registrar el envío y la respuesta son un "Próximo paso"; aquí se corrige. */}
+      {order.permissions.showStaShipment && registered ? (
+        <StaShipmentButton
+          orderId={order.id}
+          orderNumber={order.number}
+          intakeDate={toLimaPlainDate(order.receivedAt)}
+          current={registered}
+          disabled={!order.permissions.canStaShipment}
+        />
       ) : null}
     </Panel>
   );
@@ -679,18 +1059,12 @@ function WarrantyCause({ order }: { order: OrderDetail }) {
       </dl>
     );
   }
-  if (order.classifyMoves.length === 0) return null;
+  // Clasificar es un "Próximo paso" del técnico asignado.
+  if (order.status !== "EVALUACION_GARANTIA") return null;
   return (
-    <div className="flex flex-col gap-3 border-t border-line pt-4">
-      <p className="text-sm text-fg-muted">
-        Revisa el equipo y clasifica la causa de la falla para decidir si va a
-        la marca o pasa a servicio técnico.
-      </p>
-      <ClassifyWarrantyButton
-        order={{ id: order.id, number: order.number, status: order.status }}
-        moves={order.classifyMoves}
-      />
-    </div>
+    <p className="border-t border-line pt-4 text-sm text-fg-muted">
+      Pendiente: el técnico clasificará la causa de la falla.
+    </p>
   );
 }
 
