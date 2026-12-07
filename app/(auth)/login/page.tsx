@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Logo } from "@/components/brand/logo";
+import { BrandLogo } from "@/components/brand/brand-logo";
 import { CircuitBackdrop } from "@/components/brand/circuit-backdrop";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { ToastProvider } from "@/components/ui/toast";
@@ -21,7 +21,7 @@ export default function LoginPage() {
         <main className="relative flex flex-1 items-start justify-center px-4 pb-16 sm:items-center">
           <div className="w-full max-w-sm">
             <div className="mb-8 flex justify-center">
-              <Logo animated />
+              <BrandLogo animated />
             </div>
             <section
               aria-labelledby="login-title"

@@ -42,3 +42,13 @@ export const tariffsSchema = z
 
 export type TariffsInput = z.output<typeof tariffsSchema>;
 export type TariffsFormValues = z.input<typeof tariffsSchema>;
+
+/**
+ * Interruptor "Mostrar el nombre junto al logo" (HU-34, criterio 4). El
+ * formulario envía "true" o "false" en un campo oculto.
+ */
+export const showBrandNameSchema = z.object({
+  showBrandName: z
+    .enum(["true", "false"], { error: "Valor no válido." })
+    .transform((value) => value === "true"),
+});

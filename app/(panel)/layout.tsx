@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { type ReactNode, Suspense } from "react";
 
-import { Logo } from "@/components/brand/logo";
+import { BrandLogo } from "@/components/brand/brand-logo";
 import { MobileNav } from "@/components/panel/mobile-nav";
 import { NavLinks } from "@/components/panel/nav-links";
 import { SidebarToggle } from "@/components/panel/sidebar-toggle";
@@ -28,7 +28,7 @@ function HomeLogoLink() {
       aria-label="Ir al inicio"
       className="inline-flex min-h-11 items-center rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card focus-visible:outline-none"
     >
-      <Logo />
+      <BrandLogo />
     </Link>
   );
 }

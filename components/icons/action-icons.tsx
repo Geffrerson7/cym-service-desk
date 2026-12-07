@@ -290,6 +290,17 @@ export function DownloadIcon({ className }: IconProps) {
   );
 }
 
+/** Subir una imagen (logo de la empresa) */
+export function UploadIcon({ className }: IconProps) {
+  return (
+    <svg className={className} {...svgProps}>
+      <path d="M12 15V4" />
+      <path d="m7 9 5-5 5 5" />
+      <path d="M5 20h14" />
+    </svg>
+  );
+}
+
 /** Imprimir la orden */
 export function PrinterIcon({ className }: IconProps) {
   return (

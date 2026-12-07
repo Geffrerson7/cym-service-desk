@@ -55,6 +55,119 @@ export function validateAvatarImage(
   return { ok: true, type };
 }
 
+// ── Marca (HU-34): logo propio de la empresa ───────────────────
+
+/** Solo PNG o WebP (admiten transparencia). SVG prohibido: puede contener scripts. */
+export const BRAND_IMAGE_ACCEPT = "image/png,image/webp";
+export const LOGO_MAX_BYTES = 2 * 1024 * 1024;
+export const LOGO_MIN_WIDTH = 400;
+/** Requisito completo, para la ayuda y para cada mensaje de error. */
+export const LOGO_REQUIREMENTS = `PNG o WebP, de hasta 2 MB y al menos ${LOGO_MIN_WIDTH} px de ancho.`;
+
+export type ImageSize = { width: number; height: number };
+
+function uint24LE(bytes: Uint8Array, offset: number): number {
+  return (
+    (bytes[offset] ?? 0) |
+    ((bytes[offset + 1] ?? 0) << 8) |
+    ((bytes[offset + 2] ?? 0) << 16)
+  );
+}
+
+function uint32BE(bytes: Uint8Array, offset: number): number {
+  return (
+    ((bytes[offset] ?? 0) * 0x1000000 +
+      (((bytes[offset + 1] ?? 0) << 16) |
+        ((bytes[offset + 2] ?? 0) << 8) |
+        (bytes[offset + 3] ?? 0))) >>>
+    0
+  );
+}
+
+function ascii(bytes: Uint8Array, offset: number, length: number): string {
+  return String.fromCharCode(...bytes.subarray(offset, offset + length));
+}
+
+/**
+ * Ancho y alto en píxeles leídos de la cabecera del archivo (PNG: bloque IHDR;
+ * WebP: VP8, VP8L o VP8X). null si no es PNG ni WebP o la cabecera está dañada.
+ */
+export function readImageSize(bytes: Uint8Array): ImageSize | null {
+  const type = detectImageType(bytes);
+  if (type === "png") {
+    // Firma (8) + largo (4) + "IHDR" (4) + ancho (4) + alto (4).
+    if (bytes.byteLength < 24 || ascii(bytes, 12, 4) !== "IHDR") return null;
+    return { width: uint32BE(bytes, 16), height: uint32BE(bytes, 20) };
+  }
+  if (type === "webp") {
+    if (bytes.byteLength < 30) return null;
+    const chunk = ascii(bytes, 12, 4);
+    if (chunk === "VP8X") {
+      // Lienzo: ancho - 1 y alto - 1 en 24 bits (little endian).
+      return {
+        width: uint24LE(bytes, 24) + 1,
+        height: uint24LE(bytes, 27) + 1,
+      };
+    }
+    if (chunk === "VP8 ") {
+      // Con pérdida: código de inicio 9D 01 2A y luego 14 bits por lado.
+      if (bytes[23] !== 0x9d || bytes[24] !== 0x01 || bytes[25] !== 0x2a) {
+        return null;
+      }
+      return {
+        width: ((bytes[26] ?? 0) | ((bytes[27] ?? 0) << 8)) & 0x3fff,
+        height: ((bytes[28] ?? 0) | ((bytes[29] ?? 0) << 8)) & 0x3fff,
+      };
+    }
+    if (chunk === "VP8L") {
+      // Sin pérdida: firma 0x2F y luego 14 bits por lado (ancho - 1, alto - 1).
+      if (bytes[20] !== 0x2f) return null;
+      const b1 = bytes[21] ?? 0;
+      const b2 = bytes[22] ?? 0;
+      const b3 = bytes[23] ?? 0;
+      const b4 = bytes[24] ?? 0;
+      return {
+        width: 1 + (((b2 & 0x3f) << 8) | b1),
+        height: 1 + (((b4 & 0x0f) << 10) | (b3 << 2) | ((b2 & 0xc0) >> 6)),
+      };
+    }
+  }
+  return null;
+}
+
+/** Valida el logo: tipo real (PNG o WebP), peso y ancho mínimo. */
+export function validateLogoImage(
+  bytes: Uint8Array,
+): { ok: true; size: ImageSize } | { ok: false; error: string } {
+  const type = detectImageType(bytes);
+  if (type !== "png" && type !== "webp") {
+    return {
+      ok: false,
+      error: `El logo debe ser una imagen ${LOGO_REQUIREMENTS}`,
+    };
+  }
+  if (bytes.byteLength > LOGO_MAX_BYTES) {
+    return {
+      ok: false,
+      error: `El logo pesa más de 2 MB. Usa una imagen ${LOGO_REQUIREMENTS}`,
+    };
+  }
+  const size = readImageSize(bytes);
+  if (!size || size.width === 0 || size.height === 0) {
+    return {
+      ok: false,
+      error: `No se pudo leer la imagen. Usa una imagen ${LOGO_REQUIREMENTS}`,
+    };
+  }
+  if (size.width < LOGO_MIN_WIDTH) {
+    return {
+      ok: false,
+      error: `El logo mide ${size.width} px de ancho. Usa una imagen ${LOGO_REQUIREMENTS}`,
+    };
+  }
+  return { ok: true, size };
+}
+
 /** Valida las fotos de evidencia de una orden: cantidad, tamaño y tipo real. */
 export function validateEvidencePhotos(
   photos: readonly Uint8Array[],

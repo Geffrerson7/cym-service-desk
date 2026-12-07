@@ -61,6 +61,23 @@ export function avatarUrl(publicId: string, size = 96): string {
 }
 
 /**
+ * URL firmada del logo de la empresa (HU-34), sin recortar: hasta 160 px de
+ * alto (el doble de lo que se muestra, para pantallas de alta densidad).
+ * Conserva la transparencia del PNG o WebP original.
+ */
+export function logoUrl(publicId: string): string {
+  return getCloudinary().url(publicId, {
+    type: "authenticated",
+    sign_url: true,
+    secure: true,
+    transformation: [
+      { width: 960, height: 160, crop: "limit" },
+      { fetch_format: "auto", quality: "auto" },
+    ],
+  });
+}
+
+/**
  * URL firmada de una foto de evidencia: miniatura cuadrada o versión ampliada
  * (hasta 1600 px, sin recortar). Solo para el personal: el cliente nunca las ve.
  */
