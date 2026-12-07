@@ -9,7 +9,11 @@ import type { OrderStatus } from "@/generated/prisma/enums";
 import { OrderStatusBadge } from "@/components/order-status-badge";
 import { NoAccess } from "@/components/panel/no-access";
 import { Alert } from "@/components/ui/alert";
-import { ChatIcon } from "@/components/icons/action-icons";
+import {
+  ChatIcon,
+  DocumentIcon,
+  ReceiptIcon,
+} from "@/components/icons/action-icons";
 import { Button, buttonClassName } from "@/components/ui/button";
 import { CUSTOMER_NAME_LABELS } from "@/lib/customer-document";
 import { formatLimaDateTime, toLimaPlainDate } from "@/lib/dates";
@@ -196,7 +200,17 @@ async function Detail({
               href={`/ordenes/${order.id}/imprimir`}
               className={buttonClassName("secondary")}
             >
-              Imprimir o PDF
+              <DocumentIcon className="size-4" />
+              Orden en PDF
+            </Link>
+          ) : null}
+          {quote?.quote || order.staShipment?.quote ? (
+            <Link
+              href={`/ordenes/${order.id}/cotizacion`}
+              className={buttonClassName("secondary")}
+            >
+              <ReceiptIcon className="size-4" />
+              Cotización en PDF
             </Link>
           ) : null}
         </div>

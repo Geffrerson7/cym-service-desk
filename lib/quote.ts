@@ -49,3 +49,18 @@ export function quoteTotalWithChoices(
     return total + chosen.priceCents;
   }, 0);
 }
+
+type QuoteResponseValue = "PENDING" | "APPROVED" | "REJECTED";
+
+/**
+ * Estado de la cotización en la hoja imprimible, en lenguaje sencillo:
+ * "Pendiente de aprobación", "Aprobada el 07/12/2026" o "Rechazada el …".
+ */
+export function describeQuoteResponse(
+  response: QuoteResponseValue,
+  respondedOn: string | null,
+): string {
+  if (response === "PENDING") return "Pendiente de aprobación";
+  const label = response === "APPROVED" ? "Aprobada" : "Rechazada";
+  return respondedOn ? `${label} el ${respondedOn}` : label;
+}

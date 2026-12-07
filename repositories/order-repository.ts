@@ -530,6 +530,43 @@ export function findOrderByTrackingToken(trackingToken: string) {
   });
 }
 
+/**
+ * Lo necesario para la cotización imprimible del personal: permisos, cliente,
+ * equipo, sucursal y la cotización externa de la marca con las tarifas de la orden.
+ */
+export function findOrderForQuoteDocument(id: string) {
+  return prisma.serviceOrder.findUnique({
+    where: { id },
+    select: {
+      id: true,
+      number: true,
+      branchId: true,
+      technicianId: true,
+      trackingToken: true,
+      brand: true,
+      model: true,
+      serialNumber: true,
+      staQuoteAmount: true,
+      staQuoteResponse: true,
+      staQuoteRespondedAt: true,
+      diagnosisFeeOverride: true,
+      managementFeeOverride: true,
+      equipmentType: { select: { name: true } },
+      customer: {
+        select: { name: true, documentType: true, documentNumber: true },
+      },
+      branch: {
+        select: {
+          name: true,
+          address: true,
+          whatsapp: true,
+          openingSchedule: true,
+        },
+      },
+    },
+  });
+}
+
 /** Lo mínimo para decidir permisos y reglas de una acción sobre la orden. */
 export function findOrderForUpdate(id: string) {
   return prisma.serviceOrder.findUnique({

@@ -67,6 +67,8 @@ export type PublicQuoteOption = {
 
 /** Cotización que ve el cliente: sin autor ni datos internos. */
 export type PublicQuote = {
+  /** Fecha en que la tienda registró la cotización (dd/mm/aaaa, Lima). */
+  issuedOn: string;
   response: QuoteResponse;
   respondedOn: string | null;
   items: {
@@ -216,7 +218,7 @@ type TrackedOrder = NonNullable<
  * o su ajuste): aprobada, reparación + gestión; rechazada, solo la gestión
  * (punto 24 de docs/prompt-1.md). Siempre en el servidor.
  */
-async function brandQuoteAmounts(
+export async function brandQuoteAmounts(
   order: Pick<TrackedOrder, "diagnosisFeeOverride" | "managementFeeOverride">,
   staQuoteAmount: NonNullable<TrackedOrder["staQuoteAmount"]>,
 ) {
@@ -275,6 +277,7 @@ function toPublicQuote(quote: QuoteView, waiting: boolean): PublicQuote {
   const pending = quote.response === "PENDING";
   const demo = isDemoMode();
   return {
+    issuedOn: formatPlainDate(toLimaPlainDate(quote.createdAt)),
     response: quote.response,
     respondedOn: quote.respondedAt
       ? formatPlainDate(toLimaPlainDate(quote.respondedAt))
