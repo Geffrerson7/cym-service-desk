@@ -25,6 +25,7 @@ de su equipo y aprobar la cotización desde el celular.
 - [Scripts](#scripts)
 - [Pruebas e integración continua](#pruebas-e-integración-continua)
 - [Despliegue](#despliegue)
+- [Versiones](#versiones)
 - [Estructura del proyecto](#estructura-del-proyecto)
 
 ## Funcionalidades
@@ -280,6 +281,17 @@ pnpm prisma generate && pnpm prisma migrate deploy && pnpm build
 - **Producción y demo** son proyectos separados de Vercel y de Neon. La demo
   tiene `DEMO_MODE=true` y sus datos se cargan con `pnpm seed:demo`, que se
   niega a escribir en una base con datos que no son demo.
+
+## Versiones
+
+La versión actual es **1.0.0**. La única fuente es `"version"` en
+`package.json`, y la app la muestra al pie de la barra lateral (y del panel del
+celular) y en el inicio de sesión.
+
+Para publicar una versión nueva, se sube el número según lo que cambió
+([versionado semántico](https://semver.org/lang/es/)): `1.1.0` si agrega
+funcionalidades y `1.0.1` si corrige errores. Luego se crea la etiqueta de git
+`v1.1.0` y, si se quiere, un Release en GitHub con las novedades.
 
 ## Estructura del proyecto
 
