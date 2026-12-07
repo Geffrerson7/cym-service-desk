@@ -1,10 +1,12 @@
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
+import Link from "next/link";
 import { type ReactNode, Suspense } from "react";
 
+import { DownloadIcon } from "@/components/icons/action-icons";
 import { LogoutIcon } from "@/components/icons/user-icons";
 import { PublicStatusBadge } from "@/components/order-status-badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonClassName } from "@/components/ui/button";
 import { formatPEN } from "@/lib/money";
 import { TRACKING_ACCESS_COOKIE } from "@/lib/tracking-access";
 import { trackingSteps } from "@/lib/tracking-steps";
@@ -129,6 +131,16 @@ function OrderStatusView({
             enlace en unas horas o escríbenos por WhatsApp.
           </p>
         </Card>
+      ) : null}
+
+      {order.quote || order.brandQuote ? (
+        <Link
+          href={`/seguimiento/${token}/cotizacion`}
+          className={buttonClassName("secondary", "self-center")}
+        >
+          <DownloadIcon className="size-4" />
+          Descargar o imprimir la cotización
+        </Link>
       ) : null}
 
       {order.amountDueCents !== null ? (

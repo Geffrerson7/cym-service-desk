@@ -144,12 +144,29 @@ export function PlusIcon({ className }: IconProps) {
   );
 }
 
-/** Cotización (hoja con monto) */
+/** Cotización (hoja con monto). Trazo de Tabler "file-text-dollar". */
 export function ReceiptIcon({ className }: IconProps) {
   return (
     <svg className={className} {...svgProps}>
-      <path d="M6 3h12v18l-3-2-3 2-3-2-3 2Z" />
-      <path d="M9 8h6M9 12h6M9 16h3" />
+      <path d="M14 3v4a1 1 0 0 0 1 1h4" />
+      <path d="M13 21h-6c-1.105 0 -2 -.895 -2 -2v-14c0 -1.105 .895 -2 2 -2h7l5 5v2" />
+      <path d="M9 9l1 0" />
+      <path d="M9 13h5.257" />
+      <path d="M9 17h4.022" />
+      <path d="M21 15h-2.5a1.5 1.5 0 0 0 0 3h1a1.5 1.5 0 0 1 0 3h-2.5" />
+      <path d="M19 21v1" />
+      <path d="M19 14v1" />
+    </svg>
+  );
+}
+
+/** Orden de servicio en PDF (hoja con la esquina doblada) */
+export function DocumentIcon({ className }: IconProps) {
+  return (
+    <svg className={className} {...svgProps}>
+      <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z" />
+      <path d="M14 3v5h5" />
+      <path d="M9 13h6M9 17h6" />
     </svg>
   );
 }
