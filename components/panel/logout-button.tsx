@@ -11,8 +11,10 @@ import { useToast } from "@/components/ui/toast";
 /**
  * Botón "Cerrar sesión". Si sale bien, el servidor redirige al login; si falla,
  * el error se muestra en un toast y la persona sigue en el panel.
+ * `iconOnly`: solo el ícono, con tooltip (al pie de la barra lateral, donde el
+ * texto no entra junto al nombre).
  */
-export function LogoutButton() {
+export function LogoutButton({ iconOnly = false }: { iconOnly?: boolean }) {
   const toast = useToast();
   const [state, formAction, isPending] = useActionState(logoutAction, null);
 
@@ -27,16 +29,28 @@ export function LogoutButton() {
         aria-label={isPending ? "Cerrando sesión…" : "Cerrar sesión"}
         disabled={isPending}
         aria-busy={isPending || undefined}
-        className={buttonClassName("danger-outline", "px-3")}
+        className={buttonClassName(
+          "danger-outline",
+          iconOnly ? "group relative px-3" : "px-3",
+        )}
       >
         {isPending ? (
           <Spinner className="size-5" />
         ) : (
           <LogoutIcon className="size-5" />
         )}
-        <span className="hidden lg:inline" aria-hidden="true">
-          {isPending ? "Cerrando sesión…" : "Cerrar sesión"}
-        </span>
+        {iconOnly ? (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute right-0 bottom-full z-10 mb-1.5 rounded-md bg-fg px-2 py-1 text-xs font-medium whitespace-nowrap text-surface opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 motion-reduce:transition-none"
+          >
+            Cerrar sesión
+          </span>
+        ) : (
+          <span className="hidden lg:inline" aria-hidden="true">
+            {isPending ? "Cerrando sesión…" : "Cerrar sesión"}
+          </span>
+        )}
       </button>
     </form>
   );

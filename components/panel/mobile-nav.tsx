@@ -16,10 +16,13 @@ import { NavLinks } from "./nav-links";
 export function MobileNav({
   items,
   brand,
+  footer,
 }: {
   items: NavItem[];
   /** Logo que se muestra arriba del panel. */
   brand: ReactNode;
+  /** Pie del panel (el usuario actual y cerrar sesión), como la barra lateral. */
+  footer?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDialogElement>(null);
@@ -71,6 +74,9 @@ export function MobileNav({
             >
               <NavLinks items={items} onNavigate={close} />
             </nav>
+            {footer ? (
+              <div className="border-t border-line p-3">{footer}</div>
+            ) : null}
           </div>
         ) : null}
       </dialog>

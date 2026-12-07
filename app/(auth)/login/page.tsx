@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { AppVersion } from "@/components/app-version";
 import { BrandLogo } from "@/components/brand/brand-logo";
 import { CircuitBackdrop } from "@/components/brand/circuit-backdrop";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -46,6 +47,7 @@ export default function LoginPage() {
                 </div>
               ) : null}
             </section>
+            <AppVersion className="mt-6 text-center" />
           </div>
         </main>
       </div>
