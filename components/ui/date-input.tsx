@@ -97,7 +97,7 @@ export function DateInput({
           disabled={disabled}
           aria-invalid={error ? true : undefined}
           aria-describedby={ariaDescribedBy}
-          className="min-h-11 w-full rounded-lg border border-line bg-card pr-12 pl-3 font-mono text-fg placeholder:font-sans placeholder:text-fg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface focus-visible:outline-none disabled:bg-muted aria-invalid:border-danger"
+          className="min-h-11 w-full rounded-lg border border-line bg-card pr-12 pl-3 font-mono text-fg placeholder:font-sans placeholder:text-fg-muted focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none disabled:bg-muted aria-invalid:border-danger aria-invalid:focus-visible:border-danger aria-invalid:focus-visible:ring-danger"
         />
         <button
           type="button"

@@ -15,7 +15,7 @@ const DEFAULT_OPENS = "09:00";
 const DEFAULT_CLOSES = "18:00";
 
 const TIME_INPUT =
-  "min-h-11 w-full min-w-0 rounded-lg border border-line bg-card px-2 font-mono text-sm text-fg focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card focus-visible:outline-none";
+  "min-h-11 w-full min-w-0 rounded-lg border border-line bg-card px-2 font-mono text-sm text-fg focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring aria-invalid:focus-visible:border-danger aria-invalid:focus-visible:ring-danger focus-visible:outline-none";
 
 export function scheduleStateFrom(
   schedule: readonly DaySchedule[],

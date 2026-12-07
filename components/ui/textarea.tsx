@@ -30,7 +30,7 @@ export function Textarea({
         rows={rows}
         aria-invalid={error ? true : undefined}
         aria-describedby={ariaDescribedBy}
-        className={`min-h-11 rounded-lg border border-line bg-card px-3 py-2 text-fg placeholder:text-fg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface focus-visible:outline-none disabled:bg-muted aria-invalid:border-danger ${className ?? ""}`}
+        className={`min-h-11 rounded-lg border border-line bg-card px-3 py-2 text-fg placeholder:text-fg-muted focus-visible:border-ring focus-visible:ring-1 focus-visible:ring-ring focus-visible:outline-none disabled:bg-muted aria-invalid:border-danger aria-invalid:focus-visible:border-danger aria-invalid:focus-visible:ring-danger ${className ?? ""}`}
         {...props}
       />
       {error ? (
