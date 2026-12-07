@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  ICON_MAX_BYTES,
+  ICON_REQUIREMENTS,
   LOGO_MAX_BYTES,
   LOGO_REQUIREMENTS,
   readImageSize,
+  validateIconImage,
   validateLogoImage,
 } from "@/lib/image-validation";
 
@@ -164,5 +167,46 @@ describe("validateLogoImage (HU-34, criterio 1)", () => {
   it("rechaza un PNG sin cabecera legible", () => {
     const result = validateLogoImage(png(800, 200).subarray(0, 16));
     expect(result.ok).toBe(false);
+  });
+});
+
+describe("validateIconImage (HU-35, criterio 1)", () => {
+  it("acepta PNG y WebP cuadrados de al menos 512 × 512 px", () => {
+    expect(validateIconImage(png(512, 512))).toEqual({
+      ok: true,
+      size: { width: 512, height: 512 },
+    });
+    expect(validateIconImage(webpExtended(1024, 1024)).ok).toBe(true);
+  });
+
+  it("rechaza un ícono que no es cuadrado", () => {
+    expect(validateIconImage(png(600, 512))).toEqual({
+      ok: false,
+      error: `El ícono mide 600 × 512 px y no es cuadrado. Usa una imagen ${ICON_REQUIREMENTS}`,
+    });
+  });
+
+  it("rechaza un ícono de menos de 512 px", () => {
+    expect(validateIconImage(png(511, 511))).toEqual({
+      ok: false,
+      error: `El ícono mide 511 × 511 px. Usa una imagen ${ICON_REQUIREMENTS}`,
+    });
+  });
+
+  it("rechaza un ícono de más de 1 MB", () => {
+    const big = new Uint8Array(ICON_MAX_BYTES + 1);
+    big.set(png(512, 512));
+    expect(validateIconImage(big)).toEqual({
+      ok: false,
+      error: `El ícono pesa más de 1 MB. Usa una imagen ${ICON_REQUIREMENTS}`,
+    });
+  });
+
+  it("rechaza SVG indicando el formato permitido", () => {
+    const svg = new TextEncoder().encode("<svg></svg>");
+    expect(validateIconImage(svg)).toEqual({
+      ok: false,
+      error: `El ícono debe ser una imagen ${ICON_REQUIREMENTS}`,
+    });
   });
 });

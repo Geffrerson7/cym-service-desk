@@ -168,6 +168,52 @@ export function validateLogoImage(
   return { ok: true, size };
 }
 
+// ── Marca (HU-35): ícono de la pestaña y del celular ───────────
+
+export const ICON_MAX_BYTES = 1024 * 1024;
+export const ICON_MIN_SIZE = 512;
+/** Requisito completo, para la ayuda y para cada mensaje de error. */
+export const ICON_REQUIREMENTS = `PNG o WebP cuadrada, de al menos ${ICON_MIN_SIZE} × ${ICON_MIN_SIZE} px y hasta 1 MB.`;
+
+/** Valida el ícono: tipo real (PNG o WebP), peso, que sea cuadrado y su tamaño mínimo. */
+export function validateIconImage(
+  bytes: Uint8Array,
+): { ok: true; size: ImageSize } | { ok: false; error: string } {
+  const type = detectImageType(bytes);
+  if (type !== "png" && type !== "webp") {
+    return {
+      ok: false,
+      error: `El ícono debe ser una imagen ${ICON_REQUIREMENTS}`,
+    };
+  }
+  if (bytes.byteLength > ICON_MAX_BYTES) {
+    return {
+      ok: false,
+      error: `El ícono pesa más de 1 MB. Usa una imagen ${ICON_REQUIREMENTS}`,
+    };
+  }
+  const size = readImageSize(bytes);
+  if (!size || size.width === 0 || size.height === 0) {
+    return {
+      ok: false,
+      error: `No se pudo leer la imagen. Usa una imagen ${ICON_REQUIREMENTS}`,
+    };
+  }
+  if (size.width !== size.height) {
+    return {
+      ok: false,
+      error: `El ícono mide ${size.width} × ${size.height} px y no es cuadrado. Usa una imagen ${ICON_REQUIREMENTS}`,
+    };
+  }
+  if (size.width < ICON_MIN_SIZE) {
+    return {
+      ok: false,
+      error: `El ícono mide ${size.width} × ${size.height} px. Usa una imagen ${ICON_REQUIREMENTS}`,
+    };
+  }
+  return { ok: true, size };
+}
+
 /** Valida las fotos de evidencia de una orden: cantidad, tamaño y tipo real. */
 export function validateEvidencePhotos(
   photos: readonly Uint8Array[],
