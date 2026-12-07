@@ -11,6 +11,9 @@ Reglas que siempre aplican (también están en `AGENTS.md`): el rol `DEMO` es de
 
 - Corre en un despliegue y una rama de Neon separados (`DEMO_MODE=true`), con datos ficticios creados por `prisma/seed-demo.ts`. La cuenta `DEMO` no existe en producción.
 - `prisma/seed-demo.ts` es idempotente, crea la cuenta con `DEMO_USER_EMAIL` y `DEMO_USER_PASSWORD` y solo corre si `DEMO_MODE=true`.
+- Se ejecuta con `pnpm seed:demo` (no con `prisma db seed`, que es el seed normal). Los datos salen de `prisma/demo-data.ts`, un plan puro con fechas relativas a "ahora" y probado en `prisma/demo-data.test.ts`; los cobros usan `services/settlement.ts`, igual que la aplicación. Se guarda en una sola transacción.
+- Protecciones: se niega si la base tiene datos que no son demo (otras sucursales o clientes) y no duplica nada si los datos demo ya existen; en ese caso solo sincroniza la contraseña de la cuenta `DEMO`. Para regenerar los datos (las fechas envejecen), reinicia la rama de Neon de la demo y vuelve a ejecutarlo.
+- El personal demo no tiene contraseña: no inicia sesión, solo figura en las órdenes y en Personal.
 - Los datos demo deben ser creíbles (fase 5): varias sucursales, órdenes en todos los estados del cuadro, garantías vigentes y vencidas, un reingreso por garantía de servicio y nombres, DNI y teléfonos claramente ficticios.
 - En modo demo, la vista pública de seguimiento también es de solo lectura: aprobar o rechazar cotizaciones queda deshabilitado (y rechazado en el servidor).
 
