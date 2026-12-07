@@ -14,6 +14,7 @@ import {
   TOO_MANY_ATTEMPTS,
 } from "@/lib/action-result";
 import { auth } from "@/lib/auth";
+import { isDemoMode } from "@/lib/demo";
 import { getClientIp } from "@/lib/request";
 import type { LoginInput } from "@/lib/schemas/auth";
 import {
@@ -80,6 +81,49 @@ export async function signInWithPassword(
   }
 
   await resetRateLimit(emailKey);
+  return ok(null);
+}
+
+// ── "Entrar como demo" (skill demo-mode) ───────────────────────
+
+export const DEMO_UNAVAILABLE = "La demo no está disponible en este momento.";
+/** Ingresos a la demo por IP en la ventana (cada uno abre una sesión). */
+const MAX_DEMO_LOGINS_PER_IP = 20;
+
+/**
+ * Inicia sesión con la cuenta DEMO en el servidor. Las credenciales salen de
+ * DEMO_USER_EMAIL y DEMO_USER_PASSWORD y nunca llegan al navegador. Solo con
+ * DEMO_MODE=true y solo si la cuenta existe, está activa y tiene el rol DEMO:
+ * si falta algo, el mismo mensaje, sin revelar el motivo.
+ */
+export async function signInAsDemo(
+  requestHeaders: Headers,
+): Promise<ActionResult<null>> {
+  if (!isDemoMode()) return fail(DEMO_UNAVAILABLE);
+  const email = process.env.DEMO_USER_EMAIL?.trim().toLowerCase();
+  const password = process.env.DEMO_USER_PASSWORD;
+  if (!email || !password) return fail(DEMO_UNAVAILABLE);
+
+  const attempts = await hitRateLimit(
+    `login:demo:ip:${getClientIp(requestHeaders)}`,
+    LOGIN_WINDOW_SECONDS,
+  );
+  if (attempts > MAX_DEMO_LOGINS_PER_IP) return fail(TOO_MANY_ATTEMPTS);
+
+  const account = await findUserAuthStatusByEmail(email);
+  if (!account || !account.isActive || account.role !== "DEMO") {
+    return fail(DEMO_UNAVAILABLE);
+  }
+
+  try {
+    await auth.api.signInEmail({
+      body: { email, password },
+      headers: requestHeaders,
+    });
+  } catch (error) {
+    if (isAPIError(error)) return fail(DEMO_UNAVAILABLE);
+    throw error;
+  }
   return ok(null);
 }
 
