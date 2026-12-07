@@ -4,7 +4,10 @@ import {
   addMonths,
   daysBetween,
   dbDateToPlainDate,
+  formatTypedDate,
   isPlainDate,
+  plainDateToTyped,
+  typedDateToPlain,
   plainDateToDbDate,
   toLimaPlainDate,
   todayInLima,
@@ -111,5 +114,35 @@ describe("startOfLimaDay", () => {
     expect(
       new Date("2026-12-01T04:30:00Z") < startOfLimaDay("2026-12-01"),
     ).toBe(true);
+  });
+});
+
+describe("campo de fecha en dd/mm/aaaa", () => {
+  it.each([
+    ["", ""],
+    ["1", "1"],
+    ["15", "15"],
+    ["150", "15/0"],
+    ["1506", "15/06"],
+    ["15062", "15/06/2"],
+    ["15062026", "15/06/2026"],
+    ["15/06/2026", "15/06/2026"],
+    ["15-06-2026x9", "15/06/2026"],
+  ])("al escribir %j muestra %j", (typed, shown) => {
+    expect(formatTypedDate(typed)).toBe(shown);
+  });
+
+  it("completo se convierte a AAAA-MM-DD; incompleto queda vacío", () => {
+    expect(typedDateToPlain("15/06/2026")).toBe("2026-06-15");
+    expect(typedDateToPlain("15/06/20")).toBe("");
+    // Una fecha imposible se entrega igual: el esquema la marca como inválida.
+    expect(typedDateToPlain("31/02/2026")).toBe("2026-02-31");
+    expect(isPlainDate(typedDateToPlain("31/02/2026"))).toBe(false);
+  });
+
+  it("muestra una fecha guardada como dd/mm/aaaa", () => {
+    expect(plainDateToTyped("2026-06-15")).toBe("15/06/2026");
+    expect(plainDateToTyped("")).toBe("");
+    expect(plainDateToTyped("2026-02-31")).toBe("");
   });
 });

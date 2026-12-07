@@ -131,6 +131,32 @@ export function formatPlainDate(date: PlainDate): string {
 }
 
 /**
+ * Lo que se escribe en un campo de fecha, ordenado como dd/mm/aaaa: solo
+ * dígitos (hasta 8) y las barras se agregan solas ("1506" → "15/06").
+ */
+export function formatTypedDate(text: string): string {
+  const digits = text.replace(/\D/g, "").slice(0, 8);
+  if (digits.length <= 2) return digits;
+  if (digits.length <= 4) return `${digits.slice(0, 2)}/${digits.slice(2)}`;
+  return `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`;
+}
+
+/**
+ * dd/mm/aaaa completo → AAAA-MM-DD, el formato que validan los esquemas
+ * (que también detectan una fecha imposible como 31/02). "" si está incompleto.
+ */
+export function typedDateToPlain(text: string): string {
+  const digits = text.replace(/\D/g, "");
+  if (digits.length !== 8) return "";
+  return `${digits.slice(4)}-${digits.slice(2, 4)}-${digits.slice(0, 2)}`;
+}
+
+/** AAAA-MM-DD → dd/mm/aaaa para el campo; "" si no es una fecha válida. */
+export function plainDateToTyped(date: string): string {
+  return isPlainDate(date) ? formatPlainDate(date) : "";
+}
+
+/**
  * Instante en que empieza un día calendario en Lima (00:00, UTC−5). Perú no
  * usa horario de verano, así que el desfase es fijo. Para filtrar `receivedAt`.
  */
