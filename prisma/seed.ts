@@ -3,13 +3,11 @@
 // Ejecutar con: pnpm prisma db seed
 import "dotenv/config";
 
-import { randomUUID } from "node:crypto";
-
 import { PrismaPg } from "@prisma/adapter-pg";
-import { hashPassword } from "better-auth/crypto";
 import { z } from "zod";
 
 import { PrismaClient } from "../generated/prisma/client";
+import { createCredentialUser, upsertEquipmentTypes } from "./seed-base";
 
 const envSchema = z.object({
   DATABASE_URL_UNPOOLED: z.string().min(1, {
@@ -22,15 +20,6 @@ const envSchema = z.object({
     error: "SEED_ADMIN_PASSWORD debe tener al menos 8 caracteres.",
   }),
 });
-
-/** Lista estandarizada de tipos de equipo (HU-06). */
-const EQUIPMENT_TYPES = [
-  "Computadora de escritorio",
-  "Laptop",
-  "Impresora",
-  "Monitor",
-  "Otro",
-] as const;
 
 /** Valores iniciales; el ADMIN_GENERAL los ajusta en Configuración > Tarifas (HU-25). */
 const DEFAULT_SETTINGS = {
@@ -59,13 +48,7 @@ async function main(): Promise<void> {
       update: {},
     });
 
-    for (const [index, name] of EQUIPMENT_TYPES.entries()) {
-      await prisma.equipmentType.upsert({
-        where: { name },
-        create: { name, sortOrder: index },
-        update: {},
-      });
-    }
+    await upsertEquipmentTypes(prisma);
 
     const email = env.SEED_ADMIN_EMAIL.toLowerCase();
     const existing = await prisma.user.findUnique({ where: { email } });
@@ -74,29 +57,12 @@ async function main(): Promise<void> {
         `El administrador general ${email} ya existe; no se modifica.`,
       );
     } else {
-      const userId = randomUUID();
-      const passwordHash = await hashPassword(env.SEED_ADMIN_PASSWORD);
-      await prisma.$transaction([
-        prisma.user.create({
-          data: {
-            id: userId,
-            name: "Administrador general",
-            email,
-            emailVerified: true,
-            role: "ADMIN_GENERAL",
-          },
-        }),
-        // Cuenta "credential": la que Better Auth usa para email y contraseña.
-        prisma.account.create({
-          data: {
-            id: randomUUID(),
-            userId,
-            accountId: userId,
-            providerId: "credential",
-            password: passwordHash,
-          },
-        }),
-      ]);
+      await createCredentialUser(prisma, {
+        name: "Administrador general",
+        email,
+        password: env.SEED_ADMIN_PASSWORD,
+        role: "ADMIN_GENERAL",
+      });
       console.log(`Administrador general creado: ${email}`);
     }
 
