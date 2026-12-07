@@ -24,7 +24,7 @@ En desarrollo la base de datos es **PostgreSQL en Docker**, nunca Neon. Neon que
 
 1. `docker compose up -d`: levanta Postgres.
 2. `pnpm prisma migrate dev`: aplica y crea migraciones (solo contra Docker; nunca `migrate dev` contra Neon).
-3. `pnpm prisma db seed`: crea el `ADMIN_GENERAL` inicial y los datos base. Con `DEMO_MODE=true` en el `.env` local también se pueden cargar los datos ficticios de la demo para probarla.
+3. `pnpm prisma db seed`: crea el `ADMIN_GENERAL` inicial y los datos base. Los datos ficticios de la demo se cargan aparte con `pnpm seed:demo` (exige `DEMO_MODE=true` y una base sin datos que no sean demo, así que no sirve sobre `cym_dev`; usa una base local aparte).
 4. `pnpm dev`.
 
 - Para borrar todo y empezar de cero: `docker compose down -v` y repetir los pasos. Esto también vuelve a ejecutar el script de `docker/initdb/`.
