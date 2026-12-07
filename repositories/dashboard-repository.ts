@@ -1,8 +1,19 @@
 import { prisma } from "@/db/prisma";
 import type { OrderStatus } from "@/generated/prisma/enums";
 
-/** Alcance del panel: una sucursal o todas (undefined). */
-export type DashboardScope = { branchId?: string };
+/**
+ * Alcance del panel: una sucursal o todas (sin branchId) y, en el panel del
+ * técnico (HU-38), solo sus órdenes asignadas.
+ */
+export type DashboardScope = { branchId?: string; technicianId?: string };
+
+/** Filtro de órdenes según el alcance. */
+function scopeWhere(scope: DashboardScope) {
+  return {
+    ...(scope.branchId ? { branchId: scope.branchId } : {}),
+    ...(scope.technicianId ? { technicianId: scope.technicianId } : {}),
+  };
+}
 
 /** Órdenes activas (no finalizadas) de cada estado. */
 export function countActiveByStatus(
@@ -12,7 +23,7 @@ export function countActiveByStatus(
   return prisma.serviceOrder.groupBy({
     by: ["status"],
     where: {
-      ...(scope.branchId ? { branchId: scope.branchId } : {}),
+      ...scopeWhere(scope),
       status: { notIn: [...finalStatuses] },
     },
     _count: { _all: true },
@@ -29,7 +40,7 @@ export function findActiveWithLastStatusChange(
 ) {
   return prisma.serviceOrder.findMany({
     where: {
-      ...(scope.branchId ? { branchId: scope.branchId } : {}),
+      ...scopeWhere(scope),
       status: { notIn: [...finalStatuses] },
     },
     select: {
@@ -37,6 +48,7 @@ export function findActiveWithLastStatusChange(
       number: true,
       status: true,
       receivedAt: true,
+      isPriority: true,
       branch: { select: { name: true } },
       events: {
         where: { toStatus: { not: null } },
@@ -125,4 +137,23 @@ export async function listTechnicianLoad(
     activeOrders: technician._count.assignedOrders,
     priorityOrders: priorityById.get(technician.id) ?? 0,
   }));
+}
+
+/**
+ * Cuándo un técnico pasó órdenes a LISTO_PARA_ENTREGA (las terminó), desde
+ * una fecha (HU-38, criterio 3).
+ */
+export function findFinishedByTechnicianSince(
+  technicianId: string,
+  since: Date,
+) {
+  return prisma.orderEvent.findMany({
+    where: {
+      type: "STATUS_CHANGED",
+      toStatus: "LISTO_PARA_ENTREGA",
+      actorId: technicianId,
+      createdAt: { gte: since },
+    },
+    select: { createdAt: true },
+  });
 }

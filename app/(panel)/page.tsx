@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
 import Form from "next/form";
 import Link from "next/link";
-import { redirect } from "next/navigation";
 import { type ReactNode, Suspense } from "react";
 
 import { CountUp } from "@/components/count-up";
 import { FilterIcon } from "@/components/icons/action-icons";
+import { OrderPriorityTag } from "@/components/order-priority-tag";
 import { OrderStatusBadge } from "@/components/order-status-badge";
 import { buttonClassName } from "@/components/ui/button";
 import { FormSubmitButton } from "@/components/ui/form-submit-button";
@@ -23,13 +23,20 @@ import {
   getDashboardStatuses,
   getDashboardTechnicians,
   getDashboardTrend,
+  getTechnicianFinished,
+  getTechnicianFocus,
+  type TechnicianFocusOrder,
   parseTrendPeriod,
   STALE_DAYS,
   TREND_PERIODS,
   type TrendPeriod,
 } from "@/services/dashboard";
 
-import { TrendOrdersChart, TrendPaymentsChart } from "./trend-charts";
+import {
+  TrendFinishedChart,
+  TrendOrdersChart,
+  TrendPaymentsChart,
+} from "./trend-charts";
 
 export const metadata: Metadata = { title: "Inicio" };
 
@@ -47,8 +54,6 @@ async function Home({
   searchParams: PageProps<"/">["searchParams"];
 }) {
   const [user, params] = await Promise.all([requireUser(), searchParams]);
-  // HU-12, criterio 1: al iniciar sesión, el técnico ve directamente sus órdenes.
-  if (user.role === "TECNICO") redirect("/ordenes");
 
   // Solo comprueba el rol y la sucursal: los datos se cargan por bloque.
   const access = await getDashboardAccess(
@@ -70,12 +75,205 @@ async function Home({
       </div>
     );
   }
+  const period = parseTrendPeriod(params.periodo);
+  // HU-38: el técnico entra a su propio panel (sus órdenes, sin montos).
+  if (access.audience === "technician") {
+    return (
+      <TechnicianDashboardView user={user} access={access} period={period} />
+    );
+  }
+  return <GeneralDashboardView user={user} access={access} period={period} />;
+}
+
+/**
+ * Panel del técnico (HU-38): sus órdenes por estado, por dónde empezar y lo
+ * que terminó. Nunca montos ni órdenes de otros técnicos (criterio 4).
+ */
+function TechnicianDashboardView({
+  user,
+  access,
+  period,
+}: {
+  user: SessionUser;
+  access: DashboardAccess;
+  period: TrendPeriod;
+}) {
   return (
-    <GeneralDashboardView
-      user={user}
-      access={access}
-      period={parseTrendPeriod(params.periodo)}
-    />
+    <div className="flex flex-col gap-6">
+      <DashboardHeader
+        user={user}
+        label={
+          access.branchName ? `Sucursal ${access.branchName}` : "Mis órdenes"
+        }
+      />
+
+      <div className="grid gap-4 lg:grid-cols-12">
+        <div className="lg:col-span-7">
+          <Suspense
+            fallback={
+              <BlockLoading
+                label="Buscando por dónde empezar…"
+                className="h-full"
+              />
+            }
+          >
+            <FocusBlock access={access} />
+          </Suspense>
+        </div>
+        <div className="lg:col-span-5">
+          <Suspense
+            fallback={
+              <BlockLoading
+                label="Cargando tus órdenes por estado…"
+                className="h-full"
+              />
+            }
+          >
+            <StatusesBlock access={access} title="Tus órdenes por estado" />
+          </Suspense>
+        </div>
+      </div>
+
+      <Suspense
+        key={`terminadas-${period}`}
+        fallback={
+          <BlockLoading
+            label="Cargando las órdenes que terminaste…"
+            className="min-h-64"
+          />
+        }
+      >
+        <FinishedBlock access={access} period={period} />
+      </Suspense>
+    </div>
+  );
+}
+
+/** Por dónde empezar (HU-38, criterio 2): prioridad y las más antiguas. */
+async function FocusBlock({ access }: { access: DashboardAccess }) {
+  const focus = await getTechnicianFocus(access);
+  const empty = focus.priority.length === 0 && focus.oldest.length === 0;
+  return (
+    <section
+      aria-labelledby="empezar-titulo"
+      className={`flex h-full flex-col gap-4 p-6 ${CARD_MAIN}`}
+    >
+      <SectionTitle id="empezar-titulo">Por dónde empezar</SectionTitle>
+      {empty ? (
+        <EmptyBox>No tienes órdenes activas asignadas.</EmptyBox>
+      ) : (
+        <div className="flex flex-col gap-4">
+          {focus.priority.length > 0 ? (
+            <FocusList
+              title="Reingresos por garantía de servicio"
+              orders={focus.priority}
+              priority
+            />
+          ) : null}
+          {focus.oldest.length > 0 ? (
+            <FocusList
+              title="Las que llevan más días sin cambiar de estado"
+              orders={focus.oldest}
+            />
+          ) : null}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function FocusList({
+  title,
+  orders,
+  priority = false,
+}: {
+  title: string;
+  orders: TechnicianFocusOrder[];
+  priority?: boolean;
+}) {
+  return (
+    <div className="flex flex-col gap-2">
+      <h3 className="text-sm text-fg-muted">{title}</h3>
+      <ul className="flex flex-col gap-2">
+        {orders.map((order) => (
+          <li key={order.id}>
+            <Link
+              href={`/ordenes/${order.id}`}
+              className="flex min-h-11 items-center justify-between gap-4 rounded-xl border border-line px-4 py-3 transition-colors hover:border-accent-ink hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+            >
+              <span className="flex flex-col gap-1">
+                <span className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono font-medium text-fg">
+                    {order.number}
+                  </span>
+                  {priority ? <OrderPriorityTag /> : null}
+                </span>
+                <span className="text-sm text-fg-muted">
+                  {order.statusLabel}
+                </span>
+              </span>
+              <span className="shrink-0 text-right">
+                <span className="block font-display text-2xl font-semibold text-fg">
+                  {order.days}
+                </span>
+                <span className="text-xs text-fg-muted">
+                  {order.days === 1 ? "día" : "días"}
+                </span>
+              </span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** Lo que terminó el técnico (HU-38, criterio 3), sin montos. */
+async function FinishedBlock({
+  access,
+  period,
+}: {
+  access: DashboardAccess;
+  period: TrendPeriod;
+}) {
+  const finished = await getTechnicianFinished(access, period);
+  const tiles = [
+    ["Hoy", finished.todayCount],
+    ["Esta semana", finished.weekCount],
+    ["Este mes", finished.monthCount],
+  ] as const;
+  return (
+    <section
+      aria-labelledby="terminadas-titulo"
+      className="flex flex-col gap-4"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <SectionTitle id="terminadas-titulo">
+          Órdenes que terminaste
+        </SectionTitle>
+        <PeriodSwitch active={period} branchId={null} />
+      </div>
+      <div className="grid gap-4 sm:grid-cols-3">
+        {tiles.map(([label, count], index) => (
+          <div
+            key={label}
+            className={`flex flex-col gap-1 p-6 ${CARD} ${DELAY[index + 1]}`}
+          >
+            <p className="text-sm font-medium tracking-widest text-fg-muted uppercase">
+              {label}
+            </p>
+            <CountUp
+              value={count}
+              delayMs={200 + index * 80}
+              className="font-display text-4xl font-semibold text-fg"
+            />
+          </div>
+        ))}
+      </div>
+      <div className="motion-safe:animate-rise-in">
+        <TrendFinishedChart trend={finished.trend} />
+      </div>
+    </section>
   );
 }
 
@@ -123,19 +321,10 @@ function GeneralDashboardView({
 
   return (
     <div className="flex flex-col gap-6">
-      {/* Cabecera con la Señal de la marca dibujándose. */}
-      <section className="relative overflow-hidden rounded-3xl border border-line bg-linear-to-br from-card to-muted p-6 motion-safe:animate-slide-in sm:p-8">
-        <SignalLine className="pointer-events-none absolute -right-6 bottom-4 h-20 w-72 opacity-70 sm:h-28 sm:w-md" />
-        <div className="relative flex flex-col gap-1">
-          <p className="text-sm font-medium tracking-widest text-accent-ink uppercase">
-            {branchName ?? "Todas las sucursales"}
-          </p>
-          <h1 className="font-display text-3xl font-semibold text-fg sm:text-4xl">
-            Hola, {user.name}
-          </h1>
-          <p className="text-fg-muted">{ROLE_LABELS[user.role]}</p>
-        </div>
-      </section>
+      <DashboardHeader
+        user={user}
+        label={branchName ?? "Todas las sucursales"}
+      />
 
       {/* Solo el administrador general (y DEMO) elige la sucursal. */}
       {access.canChooseBranch ? (
@@ -263,6 +452,30 @@ function GeneralDashboardView({
         </Suspense>
       </section>
     </div>
+  );
+}
+
+/** Cabecera de los paneles, con la Señal de la marca dibujándose. */
+function DashboardHeader({
+  user,
+  label,
+}: {
+  user: SessionUser;
+  label: string;
+}) {
+  return (
+    <section className="relative overflow-hidden rounded-3xl border border-line bg-linear-to-br from-card to-muted p-6 motion-safe:animate-slide-in sm:p-8">
+      <SignalLine className="pointer-events-none absolute -right-6 bottom-4 h-20 w-72 opacity-70 sm:h-28 sm:w-md" />
+      <div className="relative flex flex-col gap-1">
+        <p className="text-sm font-medium tracking-widest text-accent-ink uppercase">
+          {label}
+        </p>
+        <h1 className="font-display text-3xl font-semibold text-fg sm:text-4xl">
+          Hola, {user.name}
+        </h1>
+        <p className="text-fg-muted">{ROLE_LABELS[user.role]}</p>
+      </div>
+    </section>
   );
 }
 
@@ -471,7 +684,13 @@ async function PendingBlock({ access }: { access: DashboardAccess }) {
 }
 
 /** Órdenes activas por estado (criterio 1), con su proporción. */
-async function StatusesBlock({ access }: { access: DashboardAccess }) {
+async function StatusesBlock({
+  access,
+  title = "Órdenes activas por estado",
+}: {
+  access: DashboardAccess;
+  title?: string;
+}) {
   const statuses = await getDashboardStatuses(access);
   const statusMax = Math.max(1, ...statuses.map((row) => row.count));
   return (
@@ -479,9 +698,7 @@ async function StatusesBlock({ access }: { access: DashboardAccess }) {
       aria-labelledby="estados-titulo"
       className={`flex h-full flex-col gap-4 p-6 ${CARD} ${DELAY[1]}`}
     >
-      <SectionTitle id="estados-titulo">
-        Órdenes activas por estado
-      </SectionTitle>
+      <SectionTitle id="estados-titulo">{title}</SectionTitle>
       {statuses.length === 0 ? (
         <EmptyBox>No hay órdenes activas.</EmptyBox>
       ) : (
