@@ -6,6 +6,7 @@ import { type ReactNode, Suspense } from "react";
 
 import { BrandLogo } from "@/components/brand/brand-logo";
 import { NoAccess } from "@/components/panel/no-access";
+import { PrintActions } from "@/components/print-actions";
 import { buttonClassName } from "@/components/ui/button";
 import { CUSTOMER_NAME_LABELS } from "@/lib/customer-document";
 import { formatLimaDateTime } from "@/lib/dates";
@@ -20,8 +21,6 @@ import { formatSchedule } from "@/lib/schedule";
 import { requireUser } from "@/services/auth";
 import { ORDER_NO_ACCESS } from "@/services/authorization";
 import { getOrderDetail } from "@/services/orders";
-
-import { PrintActions } from "./print-button";
 
 export const metadata: Metadata = { title: "Imprimir orden" };
 
@@ -68,7 +67,7 @@ async function Receipt({
         >
           <span aria-hidden="true">←</span> Volver a la orden
         </Link>
-        <PrintActions orderNumber={order.number} />
+        <PrintActions documentTitle={`${order.number} · Orden de servicio`} />
       </div>
 
       <article className="flex flex-col gap-4 rounded-2xl border border-line bg-card p-6 text-sm text-fg print:rounded-none print:border-0 print:p-0 print:text-xs">
