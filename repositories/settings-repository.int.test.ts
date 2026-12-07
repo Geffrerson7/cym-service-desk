@@ -131,19 +131,23 @@ suite("settings-repository: marca (Postgres)", async () => {
   const repo = await import("@/repositories/settings-repository");
 
   const adminId = randomUUID();
-  let original: { logoPublicId: string | null; showBrandName: boolean } | null =
-    null;
+  let original: {
+    logoPublicId: string | null;
+    iconPublicId: string | null;
+    showBrandName: boolean;
+  } | null = null;
 
   beforeAll(async () => {
     const existing = await prisma.settings.findUnique({ where: { id: 1 } });
     if (existing) {
       original = {
         logoPublicId: existing.logoPublicId,
+        iconPublicId: existing.iconPublicId,
         showBrandName: existing.showBrandName,
       };
       await prisma.settings.update({
         where: { id: 1 },
-        data: { logoPublicId: null, showBrandName: true },
+        data: { logoPublicId: null, iconPublicId: null, showBrandName: true },
       });
     } else {
       await prisma.settings.create({
@@ -231,6 +235,39 @@ suite("settings-repository: marca (Postgres)", async () => {
     ).toBe(0);
   });
 
+  it("cambia y restaura el ícono con su propio tipo de historial", async () => {
+    expect(
+      await repo.replaceIcon({
+        actorId: adminId,
+        iconPublicId: "cym/brand/icono",
+        detail: "Ícono nuevo",
+      }),
+    ).toEqual({ previous: null });
+    expect((await repo.findBrand())?.iconPublicId).toBe("cym/brand/icono");
+
+    expect(
+      await repo.replaceIcon({
+        actorId: adminId,
+        iconPublicId: null,
+        detail: "Ícono restaurado",
+      }),
+    ).toEqual({ previous: "cym/brand/icono" });
+    expect((await repo.findBrand())?.iconPublicId).toBeNull();
+
+    const icons = await prisma.settingsChange.findMany({
+      where: {
+        actorId: adminId,
+        type: { in: ["ICON_UPDATED", "ICON_RESTORED"] },
+      },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      select: { type: true },
+    });
+    expect(icons.map((change) => change.type)).toEqual([
+      "ICON_UPDATED",
+      "ICON_RESTORED",
+    ]);
+  });
+
   it("lista solo los cambios de la marca", async () => {
     const changes = await repo.listRecentBrandChanges(10);
     expect(changes.every((change) => change.type !== "TARIFFS_UPDATED")).toBe(
@@ -238,8 +275,8 @@ suite("settings-repository: marca (Postgres)", async () => {
     );
     expect(changes[0]).toEqual(
       expect.objectContaining({
-        type: "BRAND_NAME_TOGGLED",
-        detail: "Ocultó el nombre",
+        type: "ICON_RESTORED",
+        detail: "Ícono restaurado",
         actor: { name: "Dueño Marca" },
       }),
     );

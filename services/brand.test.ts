@@ -6,6 +6,7 @@ import { DEMO_READ_ONLY, FORBIDDEN } from "@/services/authorization";
 const repo = vi.hoisted(() => ({
   findBrand: vi.fn(),
   replaceLogo: vi.fn(),
+  replaceIcon: vi.fn(),
   updateShowBrandName: vi.fn(),
   listRecentBrandChanges: vi.fn(),
 }));
@@ -16,6 +17,7 @@ const media = vi.hoisted(() => ({
   uploadImage: vi.fn(),
   deleteImage: vi.fn(),
   logoUrl: vi.fn(),
+  iconPngUrl: vi.fn(),
 }));
 vi.mock("@/services/media", () => media);
 
@@ -27,12 +29,16 @@ const {
   BRAND_MEDIA_UNAVAILABLE,
   DEFAULT_BRAND,
   getBrand,
+  getBrandIconDataUrl,
   getBrandSettings,
+  restoreIcon,
   restoreLogo,
   setShowBrandName,
+  updateIcon,
   updateLogo,
 } = await import("@/services/brand");
-const { LOGO_REQUIREMENTS } = await import("@/lib/image-validation");
+const { ICON_REQUIREMENTS, LOGO_REQUIREMENTS } =
+  await import("@/lib/image-validation");
 
 const admin: SessionUser = {
   id: "admin",
@@ -74,12 +80,16 @@ beforeEach(() => {
     showBrandName: true,
   });
   repo.replaceLogo.mockResolvedValue({ previous: null });
+  repo.replaceIcon.mockResolvedValue({ previous: null });
   repo.updateShowBrandName.mockResolvedValue(true);
   repo.listRecentBrandChanges.mockResolvedValue([]);
   media.isMediaConfigured.mockReturnValue(true);
   media.uploadImage.mockResolvedValue("cym/brand/nuevo");
   media.deleteImage.mockResolvedValue(undefined);
   media.logoUrl.mockImplementation((id: string) => `https://firmada/${id}`);
+  media.iconPngUrl.mockImplementation(
+    (id: string, size: number) => `https://firmada/${id}/${size}.png`,
+  );
 });
 
 describe("getBrand (logo en cabecera, login, consulta pública e impresión)", () => {
@@ -129,6 +139,8 @@ describe("getBrandSettings (HU-34, criterio 5)", () => {
     await expect(getBrandSettings(user)).resolves.toEqual({
       ...DEFAULT_BRAND,
       hasCustomLogo: false,
+      iconUrl: null,
+      hasCustomIcon: false,
       recentChanges: [
         {
           id: "c1",
@@ -282,5 +294,138 @@ describe("setShowBrandName (HU-34, criterio 4)", () => {
       error: DEMO_READ_ONLY,
     });
     expect(repo.updateShowBrandName).not.toHaveBeenCalled();
+  });
+});
+
+describe("getBrandSettings con ícono propio (HU-35, criterio 2)", () => {
+  it("devuelve la URL firmada del ícono para la vista previa", async () => {
+    repo.findBrand.mockResolvedValue({
+      logoPublicId: null,
+      iconPublicId: "cym/brand/icono",
+      showBrandName: true,
+    });
+    const view = await getBrandSettings(admin);
+    expect(view?.iconUrl).toBe("https://firmada/cym/brand/icono/180.png");
+    expect(view?.hasCustomIcon).toBe(true);
+  });
+});
+
+describe("getBrandIconDataUrl (app/icon.tsx y app/apple-icon.tsx)", () => {
+  it("sin ícono propio usa el predeterminado sin llamar a Cloudinary", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    await expect(getBrandIconDataUrl(32)).resolves.toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+  });
+
+  it("convierte el PNG del tamaño pedido en data URL", async () => {
+    repo.findBrand.mockResolvedValue({
+      logoPublicId: null,
+      iconPublicId: "cym/brand/icono",
+      showBrandName: true,
+    });
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(new Uint8Array([1, 2, 3])));
+    await expect(getBrandIconDataUrl(180)).resolves.toBe(
+      "data:image/png;base64,AQID",
+    );
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "https://firmada/cym/brand/icono/180.png",
+    );
+    fetchSpy.mockRestore();
+  });
+
+  it("lanza un error si Cloudinary no entrega la imagen", async () => {
+    repo.findBrand.mockResolvedValue({
+      logoPublicId: null,
+      iconPublicId: "cym/brand/icono",
+      showBrandName: true,
+    });
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(new Response(null, { status: 404 }));
+    await expect(getBrandIconDataUrl(32)).rejects.toThrow("404");
+    fetchSpy.mockRestore();
+  });
+});
+
+describe("updateIcon (HU-35, criterios 1 y 3)", () => {
+  it("sube el ícono, lo registra y borra el anterior", async () => {
+    repo.replaceIcon.mockResolvedValue({ previous: "cym/brand/icono-viejo" });
+    await expect(updateIcon(admin, png(512, 512))).resolves.toEqual({
+      ok: true,
+      data: null,
+    });
+    expect(repo.replaceIcon).toHaveBeenCalledWith({
+      actorId: "admin",
+      iconPublicId: "cym/brand/nuevo",
+      detail: BRAND_CHANGE_DETAILS.iconUpdated,
+    });
+    expect(repo.replaceLogo).not.toHaveBeenCalled();
+    expect(media.deleteImage).toHaveBeenCalledWith("cym/brand/icono-viejo");
+  });
+
+  it("rechaza un ícono que no es cuadrado sin subirlo", async () => {
+    const error = `El ícono mide 800 × 600 px y no es cuadrado. Usa una imagen ${ICON_REQUIREMENTS}`;
+    await expect(updateIcon(admin, png(800, 600))).resolves.toEqual({
+      ok: false,
+      error,
+      fieldErrors: { icon: error },
+    });
+    expect(media.uploadImage).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [demo, DEMO_READ_ONLY],
+    [branchAdmin, FORBIDDEN],
+    [technician, FORBIDDEN],
+  ])("$role no puede cambiar el ícono", async (user, error) => {
+    await expect(updateIcon(user, png(512, 512))).resolves.toEqual({
+      ok: false,
+      error,
+    });
+    expect(media.uploadImage).not.toHaveBeenCalled();
+  });
+});
+
+describe("restoreIcon (HU-35, criterio 4)", () => {
+  it("vuelve al predeterminado, lo registra y borra el ícono propio", async () => {
+    repo.findBrand.mockResolvedValue({
+      logoPublicId: "cym/brand/logo",
+      iconPublicId: "cym/brand/icono",
+      showBrandName: true,
+    });
+    repo.replaceIcon.mockResolvedValue({ previous: "cym/brand/icono" });
+    await expect(restoreIcon(admin)).resolves.toEqual({
+      ok: true,
+      data: { changed: true },
+    });
+    expect(repo.replaceIcon).toHaveBeenCalledWith({
+      actorId: "admin",
+      iconPublicId: null,
+      detail: BRAND_CHANGE_DETAILS.iconRestored,
+    });
+    expect(media.deleteImage).toHaveBeenCalledWith("cym/brand/icono");
+  });
+
+  it("si ya usa el predeterminado no escribe nada (aunque haya logo propio)", async () => {
+    repo.findBrand.mockResolvedValue({
+      logoPublicId: "cym/brand/logo",
+      iconPublicId: null,
+      showBrandName: true,
+    });
+    await expect(restoreIcon(admin)).resolves.toEqual({
+      ok: true,
+      data: { changed: false },
+    });
+    expect(repo.replaceIcon).not.toHaveBeenCalled();
+  });
+
+  it("DEMO no puede restaurarlo", async () => {
+    await expect(restoreIcon(demo)).resolves.toEqual({
+      ok: false,
+      error: DEMO_READ_ONLY,
+    });
   });
 });

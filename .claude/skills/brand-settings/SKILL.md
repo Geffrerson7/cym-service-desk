@@ -33,7 +33,9 @@ El `ADMIN_GENERAL` puede reemplazar el logo y el ícono desde "Configuración > 
 
 ## Íconos
 
-- `app/icon.svg` pasa a ser `app/icon.tsx` y `app/apple-icon.tsx` lee la configuración.
+- `app/icon.tsx` (pestaña, 32 × 32) y `app/apple-icon.tsx` (celular, 180 × 180) leen la configuración en cada petición: llaman a `await connection()` (el build no consulta la base) y a `getBrandIconOrDefault(size)`, que pide a Cloudinary el PNG del tamaño exacto (`iconPngUrl`) y lo guarda como data URL en la caché `brand`. Si Cloudinary falla, se usa "Señal" solo en esa petición (los errores no quedan en caché).
+- Responden con `Cache-Control: no-cache`: el `href` del `<link rel="icon">` es fijo, así que el navegador debe revalidar para que una pestaña abierta muestre el ícono nuevo al recargar.
+- El contenido de ambos PNG está en `components/brand/app-icon-image.tsx`.
 - Ambos generan el PNG desde el ícono propio o, si no hay, desde "Señal" (fondo grafito sólido para iOS, que no acepta transparencia).
 - `ImageResponse` solo admite estilos en línea: es la única excepción a la regla de no usar `style={{}}`.
 

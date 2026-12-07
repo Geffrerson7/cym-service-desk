@@ -67,7 +67,7 @@ export function listRecentTariffChanges(take: number) {
   });
 }
 
-// ── Marca (HU-34) ───────────────────────────────────────────────
+// ── Marca (HU-34 y HU-35) ───────────────────────────────────────
 
 /** Logo, ícono y si se muestra el nombre. null si el seed no creó la configuración. */
 export function findBrand() {
@@ -76,6 +76,8 @@ export function findBrand() {
     select: { logoPublicId: true, iconPublicId: true, showBrandName: true },
   });
 }
+
+type ReplaceResult = Promise<{ previous: string | null } | undefined>;
 
 /**
  * Cambia el logo (o lo quita con null para volver al predeterminado) y
@@ -86,7 +88,7 @@ export function replaceLogo(data: {
   actorId: string;
   logoPublicId: string | null;
   detail: string;
-}): Promise<{ previous: string | null } | undefined> {
+}): ReplaceResult {
   return prisma.$transaction(async (tx) => {
     const current = await tx.settings.findUnique({
       where: { id: SETTINGS_ID },
@@ -105,6 +107,33 @@ export function replaceLogo(data: {
       },
     });
     return { previous: current.logoPublicId };
+  });
+}
+
+/** Igual que replaceLogo, para el ícono de la pestaña y del celular (HU-35). */
+export function replaceIcon(data: {
+  actorId: string;
+  iconPublicId: string | null;
+  detail: string;
+}): ReplaceResult {
+  return prisma.$transaction(async (tx) => {
+    const current = await tx.settings.findUnique({
+      where: { id: SETTINGS_ID },
+      select: { iconPublicId: true },
+    });
+    if (!current) return undefined;
+    await tx.settings.update({
+      where: { id: SETTINGS_ID },
+      data: { iconPublicId: data.iconPublicId },
+    });
+    await tx.settingsChange.create({
+      data: {
+        type: data.iconPublicId ? "ICON_UPDATED" : "ICON_RESTORED",
+        actorId: data.actorId,
+        detail: data.detail,
+      },
+    });
+    return { previous: current.iconPublicId };
   });
 }
 

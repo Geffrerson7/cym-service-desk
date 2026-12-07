@@ -78,6 +78,20 @@ export function logoUrl(publicId: string): string {
 }
 
 /**
+ * URL firmada del ícono de la empresa (HU-35) convertido a PNG cuadrado del
+ * tamaño pedido. Conserva la transparencia; el fondo lo pone quien lo usa.
+ */
+export function iconPngUrl(publicId: string, size: number): string {
+  return getCloudinary().url(publicId, {
+    type: "authenticated",
+    sign_url: true,
+    secure: true,
+    format: "png",
+    transformation: [{ width: size, height: size, crop: "fill" }],
+  });
+}
+
+/**
  * URL firmada de una foto de evidencia: miniatura cuadrada o versión ampliada
  * (hasta 1600 px, sin recortar). Solo para el personal: el cliente nunca las ve.
  */
