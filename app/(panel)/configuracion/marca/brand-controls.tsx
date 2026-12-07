@@ -1,6 +1,12 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useActionState,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { UploadIcon } from "@/components/icons/action-icons";
 import { Alert } from "@/components/ui/alert";
@@ -12,11 +18,19 @@ import { useToast } from "@/components/ui/toast";
 import type { ActionResult } from "@/lib/action-result";
 import {
   BRAND_IMAGE_ACCEPT,
+  ICON_REQUIREMENTS,
+  type ImageSize,
   LOGO_REQUIREMENTS,
+  validateIconImage,
   validateLogoImage,
 } from "@/lib/image-validation";
 
-import { setShowBrandNameAction, updateLogoAction } from "./actions";
+import {
+  setShowBrandNameAction,
+  updateIconAction,
+  updateLogoAction,
+} from "./actions";
+import { IconPreview } from "./icon-preview";
 import { LogoPreview } from "./logo-preview";
 
 /** "Cambiar logo": elige la imagen, la muestra en claro y oscuro y la guarda. */
@@ -27,6 +41,67 @@ export function ChangeLogoButton({
   showBrandName: boolean;
   disabled?: boolean;
 }) {
+  return (
+    <ChangeBrandImageButton
+      label="Cambiar logo"
+      description={`Imagen ${LOGO_REQUIREMENTS} Se verá en todas las sucursales.`}
+      successMessage="Logo actualizado."
+      disabled={disabled}
+      form={(done, cancel) => (
+        <BrandImageForm
+          field="logo"
+          inputLabel="Imagen del logo"
+          submitLabel="Guardar logo"
+          validate={validateLogoImage}
+          action={updateLogoAction}
+          preview={(url) => (
+            <LogoPreview imageUrl={url} showBrandName={showBrandName} />
+          )}
+          onSuccess={done}
+          onCancel={cancel}
+        />
+      )}
+    />
+  );
+}
+
+/** "Cambiar ícono" (HU-35): vista previa en la pestaña y en el celular. */
+export function ChangeIconButton({ disabled = false }: { disabled?: boolean }) {
+  return (
+    <ChangeBrandImageButton
+      label="Cambiar ícono"
+      description={`Imagen ${ICON_REQUIREMENTS} Las pestañas abiertas lo mostrarán al recargar la página.`}
+      successMessage="Ícono actualizado."
+      disabled={disabled}
+      form={(done, cancel) => (
+        <BrandImageForm
+          field="icon"
+          inputLabel="Imagen del ícono"
+          submitLabel="Guardar ícono"
+          validate={validateIconImage}
+          action={updateIconAction}
+          preview={(url) => <IconPreview imageUrl={url} />}
+          onSuccess={done}
+          onCancel={cancel}
+        />
+      )}
+    />
+  );
+}
+
+function ChangeBrandImageButton({
+  label,
+  description,
+  successMessage,
+  disabled,
+  form,
+}: {
+  label: string;
+  description: string;
+  successMessage: string;
+  disabled: boolean;
+  form: (onSuccess: () => void, onCancel: () => void) => ReactNode;
+}) {
   const [open, setOpen] = useState(false);
   const toast = useToast();
   const close = () => setOpen(false);
@@ -34,22 +109,18 @@ export function ChangeLogoButton({
     <>
       <Button disabled={disabled} onClick={() => setOpen(true)}>
         <UploadIcon className="size-4" />
-        Cambiar logo
+        {label}
       </Button>
       <Dialog
         open={open}
         onClose={close}
-        title="Cambiar logo"
-        description={`Imagen ${LOGO_REQUIREMENTS} Se verá en todas las sucursales.`}
+        title={label}
+        description={description}
       >
-        <LogoForm
-          showBrandName={showBrandName}
-          onSuccess={() => {
-            close();
-            toast.success("Logo actualizado.");
-          }}
-          onCancel={close}
-        />
+        {form(() => {
+          close();
+          toast.success(successMessage);
+        }, close)}
       </Dialog>
     </>
   );
@@ -61,18 +132,34 @@ type FileCheck =
   | { status: "invalid"; error: string }
   | { status: "valid"; previewUrl: string };
 
-function LogoForm({
-  showBrandName,
+function BrandImageForm({
+  field,
+  inputLabel,
+  submitLabel,
+  validate,
+  action,
+  preview,
   onSuccess,
   onCancel,
 }: {
-  showBrandName: boolean;
+  /** Nombre del campo del archivo y clave de fieldErrors. */
+  field: "logo" | "icon";
+  inputLabel: string;
+  submitLabel: string;
+  validate: (
+    bytes: Uint8Array,
+  ) => { ok: true; size: ImageSize } | { ok: false; error: string };
+  action: (
+    previous: ActionResult<null> | null,
+    formData: FormData,
+  ) => Promise<ActionResult<null>>;
+  preview: (url: string) => ReactNode;
   onSuccess: () => void;
   onCancel: () => void;
 }) {
   const [check, setCheck] = useState<FileCheck>({ status: "empty" });
-  const inputId = "brand-logo-file";
-  const errorId = "brand-logo-error";
+  const inputId = `brand-${field}-file`;
+  const errorId = `brand-${field}-error`;
 
   // La URL temporal de la vista previa se libera al elegir otra o al cerrar.
   const previewRef = useRef<string | null>(null);
@@ -94,9 +181,9 @@ function LogoForm({
       return;
     }
     setCheck({ status: "checking" });
-    // Misma validación que el servidor (tipo real, peso y ancho), que vuelve
+    // Misma validación que el servidor (tipo real, peso y medidas), que vuelve
     // a revisar los bytes al guardar.
-    const result = validateLogoImage(new Uint8Array(await file.arrayBuffer()));
+    const result = validate(new Uint8Array(await file.arrayBuffer()));
     if (selection !== selectionRef.current) return;
     if (!result.ok) {
       setCheck({ status: "invalid", error: result.error });
@@ -111,7 +198,7 @@ function LogoForm({
     ActionResult<null> | null,
     FormData
   >(async (previous, formData) => {
-    const result = await updateLogoAction(previous, formData);
+    const result = await action(previous, formData);
     if (result.ok) onSuccess();
     return result;
   }, null);
@@ -120,7 +207,7 @@ function LogoForm({
     check.status === "invalid"
       ? check.error
       : state && !state.ok
-        ? (state.fieldErrors?.logo ?? null)
+        ? (state.fieldErrors?.[field] ?? null)
         : null;
   const formError = state && !state.ok && !fieldError ? state.error : null;
 
@@ -128,11 +215,11 @@ function LogoForm({
     <form action={formAction} className="flex flex-col gap-5">
       <div className="flex flex-col gap-1.5">
         <label htmlFor={inputId} className="text-sm font-medium text-fg">
-          Imagen del logo
+          {inputLabel}
         </label>
         <input
           id={inputId}
-          name="logo"
+          name={field}
           type="file"
           accept={BRAND_IMAGE_ACCEPT}
           required
@@ -159,10 +246,7 @@ function LogoForm({
       {check.status === "valid" ? (
         <div className="flex flex-col gap-2">
           <p className="text-sm font-medium text-fg">Vista previa</p>
-          <LogoPreview
-            imageUrl={check.previewUrl}
-            showBrandName={showBrandName}
-          />
+          {preview(check.previewUrl)}
         </div>
       ) : null}
 
@@ -177,7 +261,7 @@ function LogoForm({
           disabled={check.status !== "valid"}
           pending={isPending}
         >
-          {isPending ? "Guardando…" : "Guardar logo"}
+          {isPending ? "Guardando…" : submitLabel}
         </Button>
       </div>
     </form>

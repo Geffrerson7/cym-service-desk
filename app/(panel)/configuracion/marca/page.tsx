@@ -4,12 +4,17 @@ import { Suspense } from "react";
 import { ConfirmActionButton } from "@/components/panel/confirm-action-button";
 import { NoAccess } from "@/components/panel/no-access";
 import { formatLimaDateTime } from "@/lib/dates";
-import { LOGO_REQUIREMENTS } from "@/lib/image-validation";
+import { ICON_REQUIREMENTS, LOGO_REQUIREMENTS } from "@/lib/image-validation";
 import { requireUser } from "@/services/auth";
 import { getBrandSettings, RECENT_BRAND_CHANGES } from "@/services/brand";
 
-import { restoreLogoAction } from "./actions";
-import { ChangeLogoButton, ShowBrandNameToggle } from "./brand-controls";
+import { restoreIconAction, restoreLogoAction } from "./actions";
+import {
+  ChangeIconButton,
+  ChangeLogoButton,
+  ShowBrandNameToggle,
+} from "./brand-controls";
+import { IconPreview } from "./icon-preview";
 import { LogoPreview } from "./logo-preview";
 
 export const metadata: Metadata = { title: "Marca" };
@@ -23,7 +28,7 @@ export default function BrandPage() {
 }
 
 /**
- * Marca de la empresa (HU-34): la misma para todas las sucursales.
+ * Marca de la empresa (HU-34 y HU-35): la misma para todas las sucursales.
  * Solo el ADMIN_GENERAL la cambia; DEMO la ve en solo lectura.
  */
 async function Brand() {
@@ -39,7 +44,8 @@ async function Brand() {
         <p className="text-sm text-fg-muted">
           Se aplica en todas las sucursales: en la cabecera, en el inicio de
           sesión, en la consulta del cliente y en la orden impresa (en blanco y
-          negro).
+          negro). El ícono se ve en la pestaña del navegador y en el acceso
+          directo del celular.
         </p>
       </div>
 
@@ -85,6 +91,36 @@ async function Brand() {
         </div>
       </section>
 
+      <section className="flex flex-col gap-5 rounded-2xl border border-line bg-card p-5">
+        <div className="flex flex-col gap-1">
+          <h2 className="text-base font-semibold text-fg">Ícono</h2>
+          <p className="text-sm text-fg-muted">
+            {view.hasCustomIcon
+              ? "Se usa el ícono de la empresa."
+              : "Se usa el ícono predeterminado del sistema."}{" "}
+            Para cambiarlo, sube una imagen {ICON_REQUIREMENTS} Las pestañas
+            abiertas lo muestran al recargar la página.
+          </p>
+        </div>
+
+        <IconPreview imageUrl={view.iconUrl} />
+
+        <div className="flex flex-wrap gap-3">
+          <ChangeIconButton disabled={readOnly} />
+          {view.hasCustomIcon ? (
+            <ConfirmActionButton
+              action={restoreIconAction}
+              triggerLabel="Restaurar ícono predeterminado"
+              title="Restaurar ícono predeterminado"
+              description="La pestaña del navegador y el acceso directo del celular volverán a usar el ícono original del sistema, y se borrará el ícono actual."
+              confirmLabel="Restaurar"
+              successMessage="Se restauró el ícono predeterminado."
+              disabled={readOnly}
+            />
+          ) : null}
+        </div>
+      </section>
+
       <section className="flex flex-col gap-4 rounded-2xl border border-line bg-card p-5">
         <div className="flex flex-col gap-1">
           <h2 className="text-base font-semibold text-fg">Últimos cambios</h2>
@@ -122,6 +158,7 @@ function BrandSkeleton() {
     <div className="flex max-w-3xl flex-col gap-6" aria-hidden="true">
       <div className="h-8 w-32 animate-pulse rounded bg-muted" />
       <div className="h-72 animate-pulse rounded-2xl bg-muted" />
+      <div className="h-56 animate-pulse rounded-2xl bg-muted" />
       <div className="h-40 animate-pulse rounded-2xl bg-muted" />
     </div>
   );
