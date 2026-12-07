@@ -8,6 +8,7 @@ import { FilterIcon, XIcon } from "@/components/icons/action-icons";
 import { OrderPriorityTag } from "@/components/order-priority-tag";
 import { OrderStatusBadge } from "@/components/order-status-badge";
 import { NoAccess } from "@/components/panel/no-access";
+import { Breadcrumbs } from "@/components/ui/breadcrumbs";
 import { buttonClassName } from "@/components/ui/button";
 import { FormSubmitButton } from "@/components/ui/form-submit-button";
 import { DateInput } from "@/components/ui/date-input";
@@ -15,6 +16,7 @@ import { Pagination } from "@/components/ui/pagination";
 import { Select } from "@/components/ui/select";
 import { Table, TBody, Td, Th, THead } from "@/components/ui/table";
 import { TableLoading } from "@/components/ui/table-loading";
+import { HOME_CRUMB } from "@/lib/breadcrumbs";
 import { formatLimaDate, todayInLima } from "@/lib/dates";
 import { formatActiveOrders } from "@/lib/order-labels";
 import { ORDER_STATUS_LIST, orderStatusLabel } from "@/lib/order-status";
@@ -79,6 +81,13 @@ async function Technician({
   if (result.status === "forbidden") {
     return (
       <div className="flex flex-col gap-4">
+        <Breadcrumbs
+          items={[
+            HOME_CRUMB,
+            { label: "Técnicos", href: backHref },
+            { label: "Técnico" },
+          ]}
+        />
         <BackLink href={backHref} />
         <NoAccess message="No tienes acceso a este técnico." />
       </div>
@@ -91,6 +100,13 @@ async function Technician({
 
   return (
     <div className="flex flex-col gap-6">
+      <Breadcrumbs
+        items={[
+          HOME_CRUMB,
+          { label: "Técnicos", href: backHref },
+          { label: technician.name },
+        ]}
+      />
       <BackLink href={backHref} />
 
       <header className="flex flex-col gap-1 rounded-2xl border border-line bg-card p-5">
@@ -307,7 +323,7 @@ function BackLink({ href }: { href: string }) {
   return (
     <Link
       href={href}
-      className="inline-flex min-h-11 w-fit items-center gap-1 rounded-lg text-sm font-medium text-accent-ink hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface focus-visible:outline-none"
+      className="hidden min-h-11 w-fit items-center gap-1 rounded-lg text-sm font-medium text-accent-ink hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface focus-visible:outline-none md:inline-flex"
     >
       <span aria-hidden="true">←</span> Volver a técnicos
     </Link>

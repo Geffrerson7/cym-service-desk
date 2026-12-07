@@ -7,7 +7,9 @@ import { type ReactNode, Suspense } from "react";
 import { BrandLogo } from "@/components/brand/brand-logo";
 import { NoAccess } from "@/components/panel/no-access";
 import { PrintActions } from "@/components/print-actions";
+import { Breadcrumbs } from "@/components/ui/breadcrumbs";
 import { buttonClassName } from "@/components/ui/button";
+import { HOME_CRUMB, ordersCrumb } from "@/lib/breadcrumbs";
 import { CUSTOMER_NAME_LABELS } from "@/lib/customer-document";
 import { formatLimaDateTime } from "@/lib/dates";
 import {
@@ -60,13 +62,24 @@ async function Receipt({
 
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-4">
+      <Breadcrumbs
+        items={[
+          HOME_CRUMB,
+          ordersCrumb(user.role),
+          { label: order.number, href: `/ordenes/${order.id}` },
+          { label: "Orden en PDF" },
+        ]}
+      />
       <div className="flex flex-wrap items-center justify-between gap-3 print:hidden">
-        <Link
-          href={`/ordenes/${order.id}`}
-          className={buttonClassName("ghost")}
-        >
-          <span aria-hidden="true">←</span> Volver a la orden
-        </Link>
+        {/* En el celular, el regreso lo dan las migas (← TRU-000123). */}
+        <div className="hidden md:block">
+          <Link
+            href={`/ordenes/${order.id}`}
+            className={buttonClassName("ghost")}
+          >
+            <span aria-hidden="true">←</span> Volver a la orden
+          </Link>
+        </div>
         <PrintActions documentTitle={`${order.number} · Orden de servicio`} />
       </div>
 

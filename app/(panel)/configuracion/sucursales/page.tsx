@@ -3,9 +3,11 @@ import { Suspense } from "react";
 
 import { ConfirmActionButton } from "@/components/panel/confirm-action-button";
 import { NoAccess } from "@/components/panel/no-access";
+import { Breadcrumbs } from "@/components/ui/breadcrumbs";
 import { StatusPill } from "@/components/panel/status-pill";
 import { Pagination } from "@/components/ui/pagination";
 import { Table, TBody, Td, Th, THead } from "@/components/ui/table";
+import { HOME_CRUMB, SETTINGS_CRUMB } from "@/lib/breadcrumbs";
 import { parsePageParam } from "@/lib/pagination";
 import { formatSchedule } from "@/lib/schedule";
 import { requireUser } from "@/services/auth";
@@ -39,6 +41,9 @@ async function Branches({
 
   return (
     <div className="flex flex-col gap-6">
+      <Breadcrumbs
+        items={[HOME_CRUMB, SETTINGS_CRUMB, { label: "Sucursales" }]}
+      />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold text-fg">Sucursales</h1>
         <CreateBranchButton

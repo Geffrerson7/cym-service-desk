@@ -3,6 +3,8 @@ import { type ReactNode, Suspense } from "react";
 
 import { Avatar } from "@/components/panel/avatar";
 import { NoAccess } from "@/components/panel/no-access";
+import { Breadcrumbs } from "@/components/ui/breadcrumbs";
+import { HOME_CRUMB, SETTINGS_CRUMB } from "@/lib/breadcrumbs";
 import { AVATAR_HINT } from "@/lib/image-validation";
 import { ROLE_LABELS } from "@/lib/roles";
 import { requireUser } from "@/services/auth";
@@ -35,6 +37,7 @@ async function Account() {
 
   return (
     <div className="flex max-w-3xl flex-col gap-6">
+      <Breadcrumbs items={[HOME_CRUMB, SETTINGS_CRUMB, { label: "Cuenta" }]} />
       <div className="flex flex-col gap-1">
         <h1 className="text-2xl font-semibold text-fg">Cuenta</h1>
         <p className="text-sm text-fg-muted">

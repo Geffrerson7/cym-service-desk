@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { type ReactNode, Suspense } from "react";
 
 import { NoAccess } from "@/components/panel/no-access";
+import { Breadcrumbs } from "@/components/ui/breadcrumbs";
+import { HOME_CRUMB, SETTINGS_CRUMB } from "@/lib/breadcrumbs";
 import { formatLimaDateTime } from "@/lib/dates";
 import { centsToDecimalString, formatPEN } from "@/lib/money";
 import { requireUser } from "@/services/auth";
@@ -31,6 +33,7 @@ async function Tariffs() {
 
   return (
     <div className="flex max-w-3xl flex-col gap-6">
+      <Breadcrumbs items={[HOME_CRUMB, SETTINGS_CRUMB, { label: "Tarifas" }]} />
       <div className="flex flex-col gap-1">
         <h1 className="text-2xl font-semibold text-fg">Tarifas</h1>
         <p className="text-sm text-fg-muted">

@@ -318,6 +318,15 @@ export function UploadIcon({ className }: IconProps) {
   );
 }
 
+/** Separador de las migas de pan */
+export function ChevronRightIcon({ className }: IconProps) {
+  return (
+    <svg className={className} {...svgProps}>
+      <path d="m9 6 6 6-6 6" />
+    </svg>
+  );
+}
+
 /** Imprimir la orden */
 export function PrinterIcon({ className }: IconProps) {
   return (
