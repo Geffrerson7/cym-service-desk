@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { type ReactNode, Suspense } from "react";
 
+import { AppVersion } from "@/components/app-version";
 import { BrandLogo } from "@/components/brand/brand-logo";
 import { LockIcon } from "@/components/icons/action-icons";
 import { MobileNav } from "@/components/panel/mobile-nav";
@@ -50,6 +51,13 @@ function PanelShell({ children }: { children: ReactNode }) {
             <SidebarNavigation />
           </Suspense>
         </nav>
+        {/* Usuario actual y cerrar sesión, al pie de la barra lateral */}
+        <div className="flex flex-col gap-2 border-t border-line p-3">
+          <Suspense fallback={<SidebarUserSkeleton />}>
+            <CurrentUserMenu variant="sidebar" />
+          </Suspense>
+          <AppVersion className="px-1" />
+        </div>
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -81,9 +89,14 @@ function PanelShell({ children }: { children: ReactNode }) {
               <HomeLogoLink />
             </div>
             <div className="ml-auto flex items-center gap-3">
-              <Suspense fallback={<UserMenuSkeleton />}>
-                <CurrentUserMenu />
-              </Suspense>
+              {/* El usuario va al pie de la barra lateral (y del panel del
+                  celular). Solo con la barra lateral oculta vuelve aquí, para
+                  que siempre se pueda cerrar sesión. */}
+              <div className="hidden md:in-data-[sidebar=hidden]:block">
+                <Suspense fallback={<UserMenuSkeleton />}>
+                  <CurrentUserMenu />
+                </Suspense>
+              </div>
               <ThemeToggle />
             </div>
           </div>
@@ -111,9 +124,13 @@ async function DemoNotice() {
   );
 }
 
-async function CurrentUserMenu() {
+async function CurrentUserMenu({
+  variant = "header",
+}: {
+  variant?: "header" | "sidebar";
+}) {
   const user = await requireUser();
-  return <UserMenu user={user} />;
+  return <UserMenu user={user} variant={variant} />;
 }
 
 async function SidebarNavigation() {
@@ -124,7 +141,16 @@ async function SidebarNavigation() {
 async function MobileNavigation() {
   const user = await requireUser();
   return (
-    <MobileNav items={getNavigation(user.role)} brand={<HomeLogoLink />} />
+    <MobileNav
+      items={getNavigation(user.role)}
+      brand={<HomeLogoLink />}
+      footer={
+        <div className="flex flex-col gap-2">
+          <UserMenu user={user} variant="sidebar" />
+          <AppVersion className="px-1" />
+        </div>
+      }
+    />
   );
 }
 
@@ -133,6 +159,19 @@ function UserMenuSkeleton() {
     <div className="flex items-center gap-3" aria-hidden="true">
       <div className="hidden h-8 w-36 animate-pulse rounded bg-muted sm:block" />
       <div className="h-11 w-32 animate-pulse rounded-lg bg-muted" />
+    </div>
+  );
+}
+
+function SidebarUserSkeleton() {
+  return (
+    <div className="flex items-center gap-3" aria-hidden="true">
+      <div className="size-9 shrink-0 animate-pulse rounded-full bg-muted" />
+      <div className="flex flex-1 flex-col gap-1.5">
+        <div className="h-3.5 w-28 animate-pulse rounded bg-muted" />
+        <div className="h-3 w-20 animate-pulse rounded bg-muted" />
+      </div>
+      <div className="size-11 shrink-0 animate-pulse rounded-lg bg-muted" />
     </div>
   );
 }
