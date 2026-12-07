@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  describeQuoteResponse,
   linePriceCents,
   quoteTotalCents,
   quoteTotalWithChoices,
@@ -58,5 +59,16 @@ describe("quoteTotalWithChoices (HU-27, criterio 2)", () => {
 
   it("sin elección cuenta la recomendada", () => {
     expect(quoteTotalWithChoices(items, new Set())).toBe(33000);
+  });
+});
+
+describe("describeQuoteResponse (cotización imprimible)", () => {
+  it.each([
+    ["PENDING", null, "Pendiente de aprobación"],
+    ["APPROVED", "07/12/2026", "Aprobada el 07/12/2026"],
+    ["REJECTED", "08/12/2026", "Rechazada el 08/12/2026"],
+    ["APPROVED", null, "Aprobada"],
+  ] as const)("%s (%s) → %s", (response, respondedOn, text) => {
+    expect(describeQuoteResponse(response, respondedOn)).toBe(text);
   });
 });
