@@ -86,6 +86,7 @@ import {
   type TransitionAction,
 } from "@/services/order-state-machine";
 import { findOfficialName } from "@/services/decolecta";
+import { usableDraftId } from "@/services/order-drafts";
 import { getGlobalTariffs } from "@/services/settings";
 import { getChargesForDelivery } from "@/services/work-settlement";
 import {
@@ -201,6 +202,8 @@ export async function createOrder(
   user: SessionUser,
   input: OrderCreateInput,
   photos: readonly Uint8Array[],
+  /** Borrador que se está continuando (se elimina con la orden). */
+  draftId?: string,
 ): Promise<ActionResult<{ id: string; number: string }>> {
   const denied = checkCreateOrder(user);
   if (denied) return fail(denied);
@@ -268,6 +271,7 @@ export async function createOrder(
       statusChange: warrantyStep?.ok
         ? { toStatus: warrantyStep.toStatus, detail: warrantyStep.detail }
         : null,
+      draftId: await usableDraftId(user, draftId, "NEW_ORDER"),
     });
     return ok(order);
   } catch (error) {
@@ -481,6 +485,8 @@ export async function createReentryOrder(
   originalOrderId: string,
   input: OrderReentryInput,
   photos: readonly Uint8Array[],
+  /** Borrador que se está continuando (se elimina con la orden). */
+  draftId?: string,
 ): Promise<
   ActionResult<{ id: string; number: string; withinWarranty: boolean }>
 > {
@@ -542,6 +548,7 @@ export async function createReentryOrder(
         receivedAt,
         warranty: null,
         statusChange: null,
+        draftId: await usableDraftId(user, draftId, "REENTRY"),
       },
       {
         originalOrderId: within ? original.id : null,

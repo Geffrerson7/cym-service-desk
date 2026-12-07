@@ -43,6 +43,8 @@ export type NewServiceOrder = {
   warranty: WarrantyPurchaseData | null;
   /** Paso automático desde el estado inicial (garantía vigente o vencida). */
   statusChange: { toStatus: OrderStatus; detail: string } | null;
+  /** Borrador del que viene la orden: se elimina en la misma transacción. */
+  draftId?: string | null;
 };
 
 export type WarrantyPurchaseData = {
@@ -102,6 +104,11 @@ async function insertServiceOrder(
     },
     select: { id: true },
   });
+
+  // Si la orden viene de un borrador, el borrador deja de existir con ella.
+  if (data.draftId) {
+    await tx.orderDraft.deleteMany({ where: { id: data.draftId } });
+  }
 
   return tx.serviceOrder.create({
     data: {
