@@ -8,6 +8,11 @@ import {
   passwordChangeSchema,
   SAME_PASSWORD,
 } from "./account";
+import {
+  PASSWORD_NEEDS_SPECIAL,
+  PASSWORD_NEEDS_UPPERCASE,
+  PASSWORD_TOO_SHORT,
+} from "./staff";
 
 describe("datos de la cuenta", () => {
   it("limpia el nombre y pasa el correo a minúsculas", () => {
@@ -25,9 +30,9 @@ describe("datos de la cuenta", () => {
 
 describe("cambio de contraseña", () => {
   const valid = {
-    currentPassword: "actual-123",
-    newPassword: "nueva-12345",
-    confirmPassword: "nueva-12345",
+    currentPassword: "Actual-123",
+    newPassword: "Nueva-12345",
+    confirmPassword: "Nueva-12345",
   };
   const errorsOf = (input: unknown) => {
     const result = passwordChangeSchema.safeParse(input);
@@ -42,15 +47,29 @@ describe("cambio de contraseña", () => {
     expect(
       errorsOf({ ...valid, newPassword: "corta", confirmPassword: "corta" })
         .newPassword,
-    ).toBe("La contraseña debe tener al menos 8 caracteres.");
+    ).toBe(PASSWORD_TOO_SHORT);
     expect(
-      errorsOf({ ...valid, confirmPassword: "otra-12345" }).confirmPassword,
+      errorsOf({
+        ...valid,
+        newPassword: "Nuevaclave1",
+        confirmPassword: "Nuevaclave1",
+      }).newPassword,
+    ).toBe(PASSWORD_NEEDS_SPECIAL);
+    expect(
+      errorsOf({
+        ...valid,
+        newPassword: "nueva-clave-1",
+        confirmPassword: "nueva-clave-1",
+      }).newPassword,
+    ).toBe(PASSWORD_NEEDS_UPPERCASE);
+    expect(
+      errorsOf({ ...valid, confirmPassword: "Otra-12345" }).confirmPassword,
     ).toBe(PASSWORDS_DO_NOT_MATCH);
     expect(
       errorsOf({
         ...valid,
-        newPassword: "actual-123",
-        confirmPassword: "actual-123",
+        newPassword: "Actual-123",
+        confirmPassword: "Actual-123",
       }).newPassword,
     ).toBe(SAME_PASSWORD);
   });

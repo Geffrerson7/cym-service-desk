@@ -16,6 +16,7 @@ import {
   accountUpdateSchema,
   passwordChangeSchema,
 } from "@/lib/schemas/account";
+import { PASSWORD_RULES_HINT } from "@/lib/schemas/staff";
 
 import {
   changePasswordAction,
@@ -201,7 +202,7 @@ export function ChangePasswordButton({
         open={open}
         onClose={close}
         title="Cambiar contraseña"
-        description="Mínimo 8 caracteres. Se cerrarán tus sesiones en otros equipos."
+        description={`${PASSWORD_RULES_HINT} Se cerrarán tus sesiones en otros equipos.`}
       >
         <PasswordForm
           onSuccess={() => {

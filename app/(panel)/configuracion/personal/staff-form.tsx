@@ -9,6 +9,8 @@ import { Select } from "@/components/ui/select";
 import { useFormValidation } from "@/components/ui/use-form-validation";
 import type { ActionResult } from "@/lib/action-result";
 import {
+  PASSWORD_MIN_LENGTH,
+  PASSWORD_RULES_HINT,
   staffBranchSchema,
   staffCreateSchema,
   staffPasswordSchema,
@@ -129,11 +131,11 @@ export function StaffForm({
           type="password"
           autoComplete="new-password"
           required
-          minLength={8}
+          minLength={PASSWORD_MIN_LENGTH}
           aria-describedby="password-help"
         />
         <p id="password-help" className="text-sm text-fg-muted">
-          Al menos 8 caracteres. Entrégala a la persona por un medio seguro.
+          {PASSWORD_RULES_HINT} Entrégala a la persona por un medio seguro.
         </p>
       </div>
       <Select {...bind("role")} label="Rol" required>
@@ -266,7 +268,7 @@ export function ResetPasswordForm({
           type="password"
           autoComplete="new-password"
           required
-          minLength={8}
+          minLength={PASSWORD_MIN_LENGTH}
           value={password}
           onChange={(event) => setPassword(event.target.value)}
           onBlur={() => touch("password")}
@@ -275,7 +277,7 @@ export function ResetPasswordForm({
           aria-describedby="reset-password-help"
         />
         <p id="reset-password-help" className="text-sm text-fg-muted">
-          Al menos 8 caracteres. Entrégala a la persona por un medio seguro.
+          {PASSWORD_RULES_HINT} Entrégala a la persona por un medio seguro.
         </p>
       </div>
       {fieldError ? null : <FormError state={state} />}
