@@ -12,6 +12,7 @@ import {
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { DateInput } from "@/components/ui/date-input";
 import { Input } from "@/components/ui/input";
 import { Radio } from "@/components/ui/radio";
 import { Select } from "@/components/ui/select";
@@ -286,10 +287,15 @@ export function OrderForm({
               required
               maxLength={30}
             />
-            <Input
-              {...bind("purchaseDate")}
+            <DateInput
+              id="purchaseDate"
+              name="purchaseDate"
               label="Fecha de compra"
-              type="date"
+              value={values.purchaseDate}
+              onValueChange={(date) => set("purchaseDate", date)}
+              onBlur={() => touch("purchaseDate")}
+              error={errorFor("purchaseDate")}
+              disabled={isPending}
               max={todayInLima()}
               required
             />

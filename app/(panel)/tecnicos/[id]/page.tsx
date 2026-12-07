@@ -10,7 +10,7 @@ import { OrderStatusBadge } from "@/components/order-status-badge";
 import { NoAccess } from "@/components/panel/no-access";
 import { buttonClassName } from "@/components/ui/button";
 import { FormSubmitButton } from "@/components/ui/form-submit-button";
-import { Input } from "@/components/ui/input";
+import { DateInput } from "@/components/ui/date-input";
 import { Pagination } from "@/components/ui/pagination";
 import { Select } from "@/components/ui/select";
 import { Table, TBody, Td, Th, THead } from "@/components/ui/table";
@@ -130,18 +130,16 @@ async function Technician({
               </option>
             ))}
           </Select>
-          <Input
+          <DateInput
             id="desde"
             name="desde"
-            type="date"
             label="Ingreso desde"
             defaultValue={filters.from ?? ""}
             max={today}
           />
-          <Input
+          <DateInput
             id="hasta"
             name="hasta"
-            type="date"
             label="Ingreso hasta"
             defaultValue={filters.to ?? ""}
             max={today}

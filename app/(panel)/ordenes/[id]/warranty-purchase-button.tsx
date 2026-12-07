@@ -5,6 +5,7 @@ import { type ChangeEvent, useActionState, useState } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { DateInput } from "@/components/ui/date-input";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
@@ -129,10 +130,17 @@ function PurchaseForm({
         maxLength={30}
       />
       <div className="grid gap-4 sm:grid-cols-2">
-        <Input
-          {...bind("purchaseDate")}
+        <DateInput
+          id="wp-purchaseDate"
+          name="purchaseDate"
           label="Fecha de compra"
-          type="date"
+          value={values.purchaseDate}
+          onValueChange={(date) =>
+            setValues((current) => ({ ...current, purchaseDate: date }))
+          }
+          onBlur={() => touch("purchaseDate")}
+          error={errorFor("purchaseDate")}
+          disabled={isPending}
           max={maxDate}
           required
         />

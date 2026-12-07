@@ -5,6 +5,7 @@ import { type ChangeEvent, useActionState, useState } from "react";
 import { PencilIcon, TruckIcon } from "@/components/icons/action-icons";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { DateInput } from "@/components/ui/date-input";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
@@ -136,10 +137,17 @@ function ShipmentForm({
         required
         maxLength={120}
       />
-      <Input
-        {...bind("staSentAt")}
+      <DateInput
+        id="sta-staSentAt"
+        name="staSentAt"
         label="Fecha de envío"
-        type="date"
+        value={values.staSentAt}
+        onValueChange={(date) =>
+          setValues((existing) => ({ ...existing, staSentAt: date }))
+        }
+        onBlur={() => touch("staSentAt")}
+        error={errorFor("staSentAt")}
+        disabled={isPending}
         min={intakeDate}
         max={todayInLima()}
         required

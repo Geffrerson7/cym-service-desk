@@ -6,6 +6,7 @@ import { InboxIcon } from "@/components/icons/action-icons";
 import { OrderStatusBadge } from "@/components/order-status-badge";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { DateInput } from "@/components/ui/date-input";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Radio } from "@/components/ui/radio";
@@ -323,20 +324,16 @@ function ReturnForm({
           </Alert>
         </>
       ) : (
-        <Input
+        <DateInput
           id="sta-returnedAt"
           name="returnedAt"
           label="Fecha de retorno"
-          type="date"
           min={sentAt}
           max={todayInLima()}
           required
           value={values.returnedAt}
-          onChange={(event) =>
-            setValues((current) => ({
-              ...current,
-              returnedAt: event.target.value,
-            }))
+          onValueChange={(date) =>
+            setValues((current) => ({ ...current, returnedAt: date }))
           }
           onBlur={() => touch("returnedAt")}
           error={returnedAtError}
