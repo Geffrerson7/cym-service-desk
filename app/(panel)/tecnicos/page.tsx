@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { z } from "zod";
 
+import { FilterIcon, XIcon } from "@/components/icons/action-icons";
 import { NoAccess } from "@/components/panel/no-access";
 import { buttonClassName } from "@/components/ui/button";
 import { FormSubmitButton } from "@/components/ui/form-submit-button";
@@ -85,10 +86,12 @@ async function Technicians({
           </Select>
           <div className="flex gap-2">
             <FormSubmitButton pendingLabel="Filtrando…">
+              <FilterIcon className="size-4" />
               Filtrar
             </FormSubmitButton>
             {filters.branchId ? (
               <Link href="/tecnicos" className={buttonClassName("ghost")}>
+                <XIcon className="size-4" />
                 Limpiar
               </Link>
             ) : null}

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { type ReactNode, Suspense } from "react";
 
 import { CountUp } from "@/components/count-up";
-import { FilterIcon } from "@/components/icons/action-icons";
+import { FilterIcon, XIcon } from "@/components/icons/action-icons";
 import { OrderPriorityTag } from "@/components/order-priority-tag";
 import { OrderStatusBadge } from "@/components/order-status-badge";
 import { buttonClassName } from "@/components/ui/button";
@@ -363,6 +363,7 @@ function GeneralDashboardView({
                 href={period === "8s" ? "/" : `/?periodo=${period}`}
                 className={buttonClassName("ghost")}
               >
+                <XIcon className="size-4" />
                 Ver todas
               </Link>
             ) : null}

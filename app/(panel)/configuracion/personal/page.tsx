@@ -3,6 +3,7 @@ import Form from "next/form";
 import Link from "next/link";
 import { Suspense } from "react";
 
+import { FilterIcon, XIcon } from "@/components/icons/action-icons";
 import { ConfirmActionButton } from "@/components/panel/confirm-action-button";
 import { NoAccess } from "@/components/panel/no-access";
 import { StatusPill } from "@/components/panel/status-pill";
@@ -121,12 +122,16 @@ async function Staff({
           <option value="TECNICO">{ROLE_LABELS.TECNICO}</option>
         </Select>
         <div className="flex gap-2">
-          <FormSubmitButton pendingLabel="Filtrando…">Filtrar</FormSubmitButton>
+          <FormSubmitButton pendingLabel="Filtrando…">
+            <FilterIcon className="size-4" />
+            Filtrar
+          </FormSubmitButton>
           {isFiltered ? (
             <Link
               href="/configuracion/personal"
               className={buttonClassName("ghost")}
             >
+              <XIcon className="size-4" />
               Limpiar
             </Link>
           ) : null}
