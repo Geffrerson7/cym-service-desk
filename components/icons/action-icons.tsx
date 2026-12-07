@@ -166,6 +166,15 @@ export function PackageIcon({ className }: IconProps) {
   );
 }
 
+/** Filtrar (embudo) */
+export function FilterIcon({ className }: IconProps) {
+  return (
+    <svg className={className} {...svgProps}>
+      <path d="M4 5h16l-6 7.5V19l-4 1.5v-8Z" />
+    </svg>
+  );
+}
+
 /** Aprobar (check) */
 export function CheckIcon({ className }: IconProps) {
   return (
