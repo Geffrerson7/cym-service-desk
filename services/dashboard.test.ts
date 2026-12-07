@@ -9,6 +9,7 @@ const dashboardRepo = vi.hoisted(() => ({
   findReceivedSince: vi.fn(),
   findDeliveredSince: vi.fn(),
   listTechnicianLoad: vi.fn(),
+  findFinishedByTechnicianSince: vi.fn(),
 }));
 const orderRepo = vi.hoisted(() => ({ countOrders: vi.fn() }));
 const branchRepo = vi.hoisted(() => ({ listBranchOptions: vi.fn() }));
@@ -25,6 +26,10 @@ const {
   getDashboardStale,
   getDashboardStatuses,
   getDashboardTechnicians,
+  getTechnicianFinished,
+  getTechnicianFocus,
+  DASHBOARD_ADMIN_ONLY,
+  DASHBOARD_TECHNICIAN_ONLY,
   getDashboardTrend,
   parseTrendPeriod,
   trendBuckets,
@@ -225,6 +230,7 @@ describe("panel del administrador general por bloques (HU-36)", () => {
       branchName: null,
       scope: {},
       canChooseBranch: true,
+      audience: "admin",
       branches: [
         { id: "b1", name: "Trujillo Centro" },
         { id: "b2", name: "Chimbote" },
@@ -248,13 +254,11 @@ describe("panel del administrador general por bloques (HU-36)", () => {
       scope: { branchId: "b1" },
       canChooseBranch: false,
       branches: [],
+      audience: "admin",
     });
     expect(branchRepo.listBranchOptions).not.toHaveBeenCalled();
     await expect(
       getDashboardAccess({ ...branchAdmin, branchId: null }, undefined),
-    ).resolves.toBeNull();
-    await expect(
-      getDashboardAccess({ ...branchAdmin, role: "TECNICO" }, undefined),
     ).resolves.toBeNull();
   });
 
@@ -469,5 +473,150 @@ describe("panel del administrador general por bloques (HU-36)", () => {
       delivered: 1,
       paidCents: 10000,
     });
+  });
+});
+
+describe("panel del técnico (HU-38)", () => {
+  const technician: SessionUser = {
+    ...general,
+    id: "t1",
+    name: "Luis Técnico",
+    role: "TECNICO",
+    branchId: "b1",
+    branchName: "Trujillo Centro",
+  };
+
+  async function technicianAccess() {
+    const access = await getDashboardAccess(technician, "b2");
+    if (!access) throw new Error("se esperaba acceso");
+    return access;
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    dashboardRepo.countActiveByStatus.mockResolvedValue([
+      { status: "EN_REPARACION", _count: { _all: 3 } },
+    ]);
+    dashboardRepo.findActiveWithLastStatusChange.mockResolvedValue(
+      Array.from({ length: 7 }, (_, index) => ({
+        id: `o${index}`,
+        number: `TRU-00000${index}`,
+        status: "EN_DIAGNOSTICO",
+        // La 0 es la más antigua (10 días); cada una, un día menos.
+        receivedAt: new Date(now.getTime() - (10 - index) * 86_400_000),
+        isPriority: index === 3,
+        branch: { name: "Trujillo Centro" },
+        events: [],
+      })),
+    );
+  });
+
+  it("solo sus órdenes asignadas, sin elegir sucursal aunque la URL lo pida", async () => {
+    await expect(technicianAccess()).resolves.toEqual({
+      branchId: null,
+      branchName: "Trujillo Centro",
+      scope: { technicianId: "t1" },
+      canChooseBranch: false,
+      branches: [],
+      audience: "technician",
+    });
+    expect(branchRepo.listBranchOptions).not.toHaveBeenCalled();
+  });
+
+  it("sus órdenes por estado abren su listado filtrado en vista de lista (criterio 1)", async () => {
+    const statuses = await getDashboardStatuses(await technicianAccess());
+    expect(statuses).toEqual([
+      expect.objectContaining({
+        status: "EN_REPARACION",
+        count: 3,
+        href: "/ordenes?estado=EN_REPARACION&vista=lista",
+      }),
+    ]);
+    expect(dashboardRepo.countActiveByStatus).toHaveBeenCalledWith(
+      { technicianId: "t1" },
+      expect.any(Array),
+    );
+  });
+
+  it("primero los reingresos con prioridad y luego sus 5 más antiguas, con los días (criterio 2)", async () => {
+    const focus = await getTechnicianFocus(await technicianAccess(), now);
+    expect(focus.priority).toEqual([
+      {
+        id: "o3",
+        number: "TRU-000003",
+        statusLabel: "En diagnóstico",
+        days: 7,
+      },
+    ]);
+    expect(focus.oldest.map((order) => [order.number, order.days])).toEqual([
+      ["TRU-000000", 10],
+      ["TRU-000001", 9],
+      ["TRU-000002", 8],
+      ["TRU-000004", 6],
+      ["TRU-000005", 5],
+    ]);
+  });
+
+  it("las que terminó hoy, en la semana y en el mes, en hora de Lima (criterio 3)", async () => {
+    dashboardRepo.findFinishedByTechnicianSince.mockResolvedValue([
+      // 23:00 del 10/12 en Lima (ya 11/12 en UTC): hoy.
+      { createdAt: new Date("2026-12-11T04:00:00Z") },
+      // Lunes 07/12: esta semana.
+      { createdAt: new Date("2026-12-07T15:00:00Z") },
+      // 02/12: este mes.
+      { createdAt: new Date("2026-12-02T15:00:00Z") },
+      // 30/11 a las 23:30 en Lima: mes anterior.
+      { createdAt: new Date("2026-12-01T04:30:00Z") },
+    ]);
+    const finished = await getTechnicianFinished(
+      await technicianAccess(),
+      "8s",
+      now,
+    );
+    expect(finished).toMatchObject({
+      todayCount: 1,
+      weekCount: 2,
+      monthCount: 3,
+    });
+    expect(finished.trend.buckets).toHaveLength(8);
+    expect(finished.trend.buckets[7]).toEqual({
+      label: "07/12",
+      longLabel: "Semana del 07/12/2026",
+      finished: 2,
+    });
+    expect(finished.trend.buckets[6]).toMatchObject({ finished: 2 });
+    // Solo los eventos de este técnico, desde el inicio del gráfico.
+    expect(dashboardRepo.findFinishedByTechnicianSince).toHaveBeenCalledWith(
+      "t1",
+      new Date("2026-10-19T05:00:00Z"),
+    );
+  });
+
+  it("nunca ve montos ni los bloques de administración (criterio 4)", async () => {
+    const access = await technicianAccess();
+    await expect(getDashboardPayments(access, now)).rejects.toThrow(
+      DASHBOARD_ADMIN_ONLY,
+    );
+    await expect(getDashboardTrend(access, "8s", now)).rejects.toThrow(
+      DASHBOARD_ADMIN_ONLY,
+    );
+    await expect(getDashboardPending(access)).rejects.toThrow(
+      DASHBOARD_ADMIN_ONLY,
+    );
+    await expect(getDashboardTechnicians(access)).rejects.toThrow(
+      DASHBOARD_ADMIN_ONLY,
+    );
+    expect(dashboardRepo.findPaymentsSince).not.toHaveBeenCalled();
+  });
+
+  it("los bloques del técnico no son para los administradores", async () => {
+    const admin = await getDashboardAccess(general, undefined);
+    if (!admin) throw new Error("se esperaba acceso");
+    await expect(getTechnicianFocus(admin, now)).rejects.toThrow(
+      DASHBOARD_TECHNICIAN_ONLY,
+    );
+    await expect(getTechnicianFinished(admin, "8s", now)).rejects.toThrow(
+      DASHBOARD_TECHNICIAN_ONLY,
+    );
   });
 });

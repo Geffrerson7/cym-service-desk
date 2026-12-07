@@ -680,6 +680,79 @@ suite("order-repository (Postgres)", async () => {
     ).resolves.toBe(0);
   });
 
+  it("panel del técnico: sus órdenes y las que terminó (HU-38)", async () => {
+    const dashboard = await import("@/repositories/dashboard-repository");
+    const finalStatuses = ["ENTREGADO", "CERRADO_NOTA_CREDITO"] as const;
+    const technicianId = randomUUID();
+    await prisma.user.create({
+      data: {
+        id: technicianId,
+        name: "Técnico Panel",
+        email: `${technicianId}@prueba.test`,
+        role: "TECNICO",
+        branchId: ids.branch,
+      },
+    });
+    try {
+      const mine = await repo.createServiceOrder(newOrder(randomDni()));
+      const other = await repo.createServiceOrder(newOrder(randomDni()));
+      await prisma.serviceOrder.update({
+        where: { id: mine.id },
+        data: { technicianId, status: "LISTO_PARA_ENTREGA" },
+      });
+      const before = new Date(Date.now() - 60_000);
+      await prisma.orderEvent.createMany({
+        data: [
+          {
+            orderId: mine.id,
+            type: "STATUS_CHANGED",
+            actorId: technicianId,
+            fromStatus: "EN_REPARACION",
+            toStatus: "LISTO_PARA_ENTREGA",
+          },
+          // Otro técnico u otro estado no cuentan como terminadas por él.
+          {
+            orderId: other.id,
+            type: "STATUS_CHANGED",
+            actorId: ids.technician,
+            fromStatus: "EN_REPARACION",
+            toStatus: "LISTO_PARA_ENTREGA",
+          },
+          {
+            orderId: mine.id,
+            type: "STATUS_CHANGED",
+            actorId: technicianId,
+            fromStatus: "EN_DIAGNOSTICO",
+            toStatus: "EN_REPARACION",
+          },
+        ],
+      });
+
+      await expect(
+        dashboard.findFinishedByTechnicianSince(technicianId, before),
+      ).resolves.toHaveLength(1);
+      const statuses = await dashboard.countActiveByStatus(
+        { technicianId },
+        finalStatuses,
+      );
+      expect(statuses).toEqual([
+        { status: "LISTO_PARA_ENTREGA", _count: { _all: 1 } },
+      ]);
+      const active = await dashboard.findActiveWithLastStatusChange(
+        { technicianId },
+        finalStatuses,
+      );
+      expect(active.map((order) => order.id)).toEqual([mine.id]);
+    } finally {
+      await prisma.orderEvent.deleteMany({ where: { actorId: technicianId } });
+      await prisma.serviceOrder.updateMany({
+        where: { technicianId },
+        data: { technicianId: null },
+      });
+      await prisma.user.delete({ where: { id: technicianId } });
+    }
+  });
+
   it("carga de los técnicos de una sucursal con sus prioridades (HU-37)", async () => {
     const dashboard = await import("@/repositories/dashboard-repository");
     const finalStatuses = ["ENTREGADO", "CERRADO_NOTA_CREDITO"] as const;

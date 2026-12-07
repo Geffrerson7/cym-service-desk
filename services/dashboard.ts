@@ -158,6 +158,11 @@ export type DashboardAccess = {
   readonly canChooseBranch: boolean;
   /** Sucursales del filtro (vacío si no puede elegir). */
   readonly branches: { id: string; name: string }[];
+  /**
+   * Para quién es el panel: los administradores, o el técnico (HU-38), que
+   * solo ve sus órdenes y nunca montos (criterio 4).
+   */
+  readonly audience: "admin" | "technician";
 };
 
 /**
@@ -166,12 +171,22 @@ export type DashboardAccess = {
  *   por sucursal. DEMO lo ve igual (solo lectura, con los datos ficticios).
  * - Administrador de sucursal (HU-37): siempre y solo su sucursal; la
  *   sucursal que llegue en la URL se ignora (criterio 5).
- * null para los demás roles.
+ * - Técnico (HU-38): solo sus órdenes asignadas.
  */
 export async function getDashboardAccess(
   user: SessionUser,
   requestedBranchId: string | undefined,
 ): Promise<DashboardAccess | null> {
+  if (user.role === "TECNICO") {
+    return {
+      branchId: null,
+      branchName: user.branchName,
+      scope: { technicianId: user.id },
+      canChooseBranch: false,
+      branches: [],
+      audience: "technician",
+    };
+  }
   if (user.role === "ADMIN_SUCURSAL") {
     if (!user.branchId) return null;
     return {
@@ -180,6 +195,7 @@ export async function getDashboardAccess(
       scope: { branchId: user.branchId },
       canChooseBranch: false,
       branches: [],
+      audience: "admin",
     };
   }
   if (user.role !== "ADMIN_GENERAL" && user.role !== "DEMO") return null;
@@ -193,20 +209,32 @@ export async function getDashboardAccess(
     scope: branch ? { branchId: branch.id } : {},
     canChooseBranch: true,
     branches: branchOptions.map(({ id, name }) => ({ id, name })),
+    audience: "admin",
   };
 }
 
-/** Sucursal que se agrega a los enlaces al listado (solo si se eligió una). */
-function linkBranch(access: DashboardAccess): string | null {
-  return access.canChooseBranch ? access.branchId : null;
+export const DASHBOARD_ADMIN_ONLY =
+  "Este bloque del panel es solo para los administradores.";
+
+/** Los bloques con montos o de administración no son para el técnico. */
+function assertAdmin(access: DashboardAccess): void {
+  if (access.audience !== "admin") throw new Error(DASHBOARD_ADMIN_ONLY);
 }
 
+/**
+ * Enlace al listado de órdenes con un filtro: con la sucursal elegida (solo
+ * si se pudo elegir) y, para el técnico, en la vista de lista (su listado
+ * abre en el tablero, que no filtra).
+ */
 function ordersHref(
   params: Record<string, string>,
-  branchId: string | null,
+  access: DashboardAccess,
 ): string {
   const query = new URLSearchParams(params);
-  if (branchId) query.set("sucursal", branchId);
+  if (access.canChooseBranch && access.branchId) {
+    query.set("sucursal", access.branchId);
+  }
+  if (access.audience === "technician") query.set("vista", "lista");
   return `/ordenes?${query.toString()}`;
 }
 
@@ -226,6 +254,7 @@ export async function getDashboardPayments(
   access: DashboardAccess,
   now: Date = new Date(),
 ): Promise<DashboardPayments> {
+  assertAdmin(access);
   const periods = dashboardPeriods(toLimaPlainDate(now));
   // La semana puede empezar en el mes anterior.
   const since = startOfLimaDay(
@@ -317,6 +346,7 @@ const PENDING_FILTERS: readonly [
 export async function getDashboardPending(
   access: DashboardAccess,
 ): Promise<DashboardLink[]> {
+  assertAdmin(access);
   const counts = await Promise.all(
     PENDING_FILTERS.map(([, filters]) =>
       orderRepository.countOrders(access.scope, filters),
@@ -325,7 +355,7 @@ export async function getDashboardPending(
   return PENDING_FILTERS.map(([label, , params], index) => ({
     label,
     count: counts[index],
-    href: ordersHref(params, linkBranch(access)),
+    href: ordersHref(params, access),
   }));
 }
 
@@ -343,7 +373,7 @@ export async function getDashboardStatuses(
       status: row.status,
       label: orderStatusLabel(row.status),
       count: row._count._all,
-      href: ordersHref({ estado: row.status }, linkBranch(access)),
+      href: ordersHref({ estado: row.status }, access),
     }))
     .sort((a, b) => b.count - a.count);
 }
@@ -420,6 +450,7 @@ export async function getDashboardTrend(
   period: TrendPeriod = DEFAULT_TREND_PERIOD,
   now: Date = new Date(),
 ): Promise<DashboardTrend> {
+  assertAdmin(access);
   const buckets = trendBuckets(toLimaPlainDate(now), period);
   const since = startOfLimaDay(buckets[0].start);
   const [received, delivered, payments] = await Promise.all([
@@ -478,6 +509,7 @@ export type DashboardTechnicianLoad = {
 export async function getDashboardTechnicians(
   access: DashboardAccess,
 ): Promise<DashboardTechnicianLoad | null> {
+  assertAdmin(access);
   if (!access.branchId) return null;
   const technicians = await dashboardRepository.listTechnicianLoad(
     access.branchId,
@@ -487,4 +519,133 @@ export async function getDashboardTechnicians(
     (a, b) =>
       b.activeOrders - a.activeOrders || a.name.localeCompare(b.name, "es"),
   );
+}
+
+// ── Panel del técnico (HU-38) ──────────────────────────────────
+
+/** Órdenes que el técnico ve primero en su panel. */
+const TECHNICIAN_FOCUS_SIZE = 5;
+
+export const DASHBOARD_TECHNICIAN_ONLY =
+  "Este bloque del panel es solo para el técnico.";
+
+function assertTechnician(access: DashboardAccess): void {
+  if (access.audience !== "technician") {
+    throw new Error(DASHBOARD_TECHNICIAN_ONLY);
+  }
+}
+
+export type TechnicianFocusOrder = {
+  id: string;
+  number: string;
+  statusLabel: string;
+  /** Días completos desde su último cambio de estado (o el ingreso). */
+  days: number;
+};
+
+export type TechnicianFocus = {
+  /** Reingresos por garantía de servicio, marcados "Prioridad". */
+  priority: TechnicianFocusOrder[];
+  /** Las demás que llevan más días sin cambiar de estado. */
+  oldest: TechnicianFocusOrder[];
+};
+
+/**
+ * Por dónde empezar (criterio 2): primero sus reingresos con prioridad y
+ * después sus órdenes con más días sin cambiar de estado, con los días.
+ */
+export async function getTechnicianFocus(
+  access: DashboardAccess,
+  now: Date = new Date(),
+): Promise<TechnicianFocus> {
+  assertTechnician(access);
+  const active = await dashboardRepository.findActiveWithLastStatusChange(
+    access.scope,
+    FINAL_STATUS_LIST,
+  );
+  const orders = active
+    .map((order) => {
+      const lastChange = order.events[0]?.createdAt ?? order.receivedAt;
+      const elapsedMs = now.getTime() - lastChange.getTime();
+      return {
+        isPriority: order.isPriority,
+        elapsedMs,
+        view: {
+          id: order.id,
+          number: order.number,
+          statusLabel: orderStatusLabel(order.status),
+          days: Math.floor(elapsedMs / DAY_MS),
+        },
+      };
+    })
+    .sort((a, b) => b.elapsedMs - a.elapsedMs);
+  return {
+    priority: orders.filter((order) => order.isPriority).map((o) => o.view),
+    oldest: orders
+      .filter((order) => !order.isPriority)
+      .slice(0, TECHNICIAN_FOCUS_SIZE)
+      .map((order) => order.view),
+  };
+}
+
+export type TechnicianFinished = {
+  todayCount: number;
+  weekCount: number;
+  monthCount: number;
+  trend: {
+    period: TrendPeriod;
+    buckets: { label: string; longLabel: string; finished: number }[];
+  };
+};
+
+/**
+ * Órdenes que el técnico terminó (pasaron a "Listo para entrega" por él) hoy,
+ * en la semana y en el mes, y en cada tramo del período (criterio 3). Sin
+ * montos (criterio 4).
+ */
+export async function getTechnicianFinished(
+  access: DashboardAccess,
+  period: TrendPeriod = DEFAULT_TREND_PERIOD,
+  now: Date = new Date(),
+): Promise<TechnicianFinished> {
+  assertTechnician(access);
+  const technicianId = access.scope.technicianId;
+  if (!technicianId) throw new Error(DASHBOARD_TECHNICIAN_ONLY);
+
+  const periods = dashboardPeriods(toLimaPlainDate(now));
+  const buckets = trendBuckets(periods.today, period);
+  const earliest = [periods.weekStart, periods.monthStart, buckets[0].start]
+    .sort()
+    .at(0);
+  const events = await dashboardRepository.findFinishedByTechnicianSince(
+    technicianId,
+    startOfLimaDay(earliest ?? periods.monthStart),
+  );
+
+  const finished = buckets.map(() => 0);
+  let todayCount = 0;
+  let weekCount = 0;
+  let monthCount = 0;
+  for (const event of events) {
+    const day = toLimaPlainDate(event.createdAt);
+    if (day === periods.today) todayCount += 1;
+    if (day >= periods.weekStart) weekCount += 1;
+    if (day >= periods.monthStart) monthCount += 1;
+    const bucket = bucketIndex(day, buckets);
+    if (bucket >= 0) finished[bucket] += 1;
+  }
+
+  return {
+    todayCount,
+    weekCount,
+    monthCount,
+    trend: {
+      period,
+      buckets: buckets.map((bucket, index) => ({
+        label: bucket.label,
+        longLabel: bucket.longLabel,
+        finished: finished[index],
+      })),
+    },
+  };
 }
