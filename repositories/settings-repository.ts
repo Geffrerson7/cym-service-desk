@@ -66,3 +66,86 @@ export function listRecentTariffChanges(take: number) {
     },
   });
 }
+
+// ── Marca (HU-34) ───────────────────────────────────────────────
+
+/** Logo, ícono y si se muestra el nombre. null si el seed no creó la configuración. */
+export function findBrand() {
+  return prisma.settings.findUnique({
+    where: { id: SETTINGS_ID },
+    select: { logoPublicId: true, iconPublicId: true, showBrandName: true },
+  });
+}
+
+/**
+ * Cambia el logo (o lo quita con null para volver al predeterminado) y
+ * registra el cambio en la misma transacción. Devuelve el public_id anterior
+ * para borrarlo de Cloudinary, o undefined si falta la configuración.
+ */
+export function replaceLogo(data: {
+  actorId: string;
+  logoPublicId: string | null;
+  detail: string;
+}): Promise<{ previous: string | null } | undefined> {
+  return prisma.$transaction(async (tx) => {
+    const current = await tx.settings.findUnique({
+      where: { id: SETTINGS_ID },
+      select: { logoPublicId: true },
+    });
+    if (!current) return undefined;
+    await tx.settings.update({
+      where: { id: SETTINGS_ID },
+      data: { logoPublicId: data.logoPublicId },
+    });
+    await tx.settingsChange.create({
+      data: {
+        type: data.logoPublicId ? "LOGO_UPDATED" : "LOGO_RESTORED",
+        actorId: data.actorId,
+        detail: data.detail,
+      },
+    });
+    return { previous: current.logoPublicId };
+  });
+}
+
+/**
+ * Muestra u oculta el nombre junto al logo y lo registra. Devuelve false si
+ * ya tenía ese valor (no escribe nada).
+ */
+export function updateShowBrandName(data: {
+  actorId: string;
+  showBrandName: boolean;
+  detail: string;
+}): Promise<boolean> {
+  return prisma.$transaction(async (tx) => {
+    const { count } = await tx.settings.updateMany({
+      where: { id: SETTINGS_ID, showBrandName: !data.showBrandName },
+      data: { showBrandName: data.showBrandName },
+    });
+    if (count === 0) return false;
+    await tx.settingsChange.create({
+      data: {
+        type: "BRAND_NAME_TOGGLED",
+        actorId: data.actorId,
+        detail: data.detail,
+      },
+    });
+    return true;
+  });
+}
+
+/** Últimos cambios de la marca, del más reciente al más antiguo. */
+export function listRecentBrandChanges(take: number) {
+  return prisma.settingsChange.findMany({
+    where: { type: { not: "TARIFFS_UPDATED" } },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    take,
+    select: {
+      id: true,
+      type: true,
+      detail: true,
+      createdAt: true,
+      actor: { select: { name: true } },
+    },
+  });
+}

@@ -9,6 +9,7 @@ import {
 import {
   INVALID_DAYS,
   MIN_WARRANTY_DAYS,
+  showBrandNameSchema,
   tariffsSchema,
 } from "@/lib/schemas/settings";
 
@@ -101,4 +102,21 @@ describe("tariffsSchema (HU-25)", () => {
       expect(errorsFor({ [field]: "  " })[field]).toMatch(/^Ingresa /);
     },
   );
+});
+
+describe("showBrandNameSchema (HU-34, criterio 4)", () => {
+  it.each([
+    ["true", true],
+    ["false", false],
+  ])("convierte %s en booleano", (value, expected) => {
+    expect(showBrandNameSchema.parse({ showBrandName: value })).toEqual({
+      showBrandName: expected,
+    });
+  });
+
+  it.each([null, "", "sí", "1"])("rechaza %s", (value) => {
+    expect(
+      showBrandNameSchema.safeParse({ showBrandName: value }).success,
+    ).toBe(false);
+  });
 });

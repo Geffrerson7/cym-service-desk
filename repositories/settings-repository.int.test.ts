@@ -125,3 +125,123 @@ suite("settings-repository: tarifas globales (Postgres)", async () => {
     );
   });
 });
+
+suite("settings-repository: marca (Postgres)", async () => {
+  const { prisma } = await import("@/db/prisma");
+  const repo = await import("@/repositories/settings-repository");
+
+  const adminId = randomUUID();
+  let original: { logoPublicId: string | null; showBrandName: boolean } | null =
+    null;
+
+  beforeAll(async () => {
+    const existing = await prisma.settings.findUnique({ where: { id: 1 } });
+    if (existing) {
+      original = {
+        logoPublicId: existing.logoPublicId,
+        showBrandName: existing.showBrandName,
+      };
+      await prisma.settings.update({
+        where: { id: 1 },
+        data: { logoPublicId: null, showBrandName: true },
+      });
+    } else {
+      await prisma.settings.create({
+        data: { id: 1, minDiagnosisFee: "0.00", managementFee: "0.00" },
+      });
+    }
+    await prisma.user.create({
+      data: {
+        id: adminId,
+        name: "Dueño Marca",
+        email: `${adminId}@prueba.test`,
+        role: "ADMIN_GENERAL",
+      },
+    });
+  });
+
+  afterAll(async () => {
+    await prisma.settingsChange.deleteMany({ where: { actorId: adminId } });
+    await prisma.user.deleteMany({ where: { id: adminId } });
+    if (original) {
+      await prisma.settings.update({ where: { id: 1 }, data: original });
+    } else {
+      await prisma.settings.deleteMany({ where: { id: 1 } });
+    }
+  });
+
+  it("cambia el logo, devuelve el anterior y lo registra", async () => {
+    const first = await repo.replaceLogo({
+      actorId: adminId,
+      logoPublicId: "cym/brand/uno",
+      detail: "Logo uno",
+    });
+    expect(first).toEqual({ previous: null });
+
+    const second = await repo.replaceLogo({
+      actorId: adminId,
+      logoPublicId: "cym/brand/dos",
+      detail: "Logo dos",
+    });
+    expect(second).toEqual({ previous: "cym/brand/uno" });
+    expect((await repo.findBrand())?.logoPublicId).toBe("cym/brand/dos");
+  });
+
+  it("restaurar deja el logo en null y lo registra como LOGO_RESTORED", async () => {
+    const restored = await repo.replaceLogo({
+      actorId: adminId,
+      logoPublicId: null,
+      detail: "Restaurado",
+    });
+    expect(restored).toEqual({ previous: "cym/brand/dos" });
+    expect((await repo.findBrand())?.logoPublicId).toBeNull();
+
+    const types = await prisma.settingsChange.findMany({
+      where: { actorId: adminId },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      select: { type: true },
+    });
+    expect(types.map((change) => change.type)).toEqual([
+      "LOGO_UPDATED",
+      "LOGO_UPDATED",
+      "LOGO_RESTORED",
+    ]);
+  });
+
+  it("el interruptor del nombre solo escribe si cambia", async () => {
+    expect(
+      await repo.updateShowBrandName({
+        actorId: adminId,
+        showBrandName: true,
+        detail: "Sin cambio",
+      }),
+    ).toBe(false);
+    expect(
+      await repo.updateShowBrandName({
+        actorId: adminId,
+        showBrandName: false,
+        detail: "Ocultó el nombre",
+      }),
+    ).toBe(true);
+    expect((await repo.findBrand())?.showBrandName).toBe(false);
+    expect(
+      await prisma.settingsChange.count({
+        where: { actorId: adminId, detail: "Sin cambio" },
+      }),
+    ).toBe(0);
+  });
+
+  it("lista solo los cambios de la marca", async () => {
+    const changes = await repo.listRecentBrandChanges(10);
+    expect(changes.every((change) => change.type !== "TARIFFS_UPDATED")).toBe(
+      true,
+    );
+    expect(changes[0]).toEqual(
+      expect.objectContaining({
+        type: "BRAND_NAME_TOGGLED",
+        detail: "Ocultó el nombre",
+        actor: { name: "Dueño Marca" },
+      }),
+    );
+  });
+});
