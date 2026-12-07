@@ -3,7 +3,9 @@ import { BrandLogo } from "@/components/brand/brand-logo";
 import { CircuitBackdrop } from "@/components/brand/circuit-backdrop";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { ToastProvider } from "@/components/ui/toast";
+import { isDemoMode } from "@/lib/demo";
 
+import { DemoLoginButton } from "./demo-login-button";
 import { LoginForm } from "./login-form";
 import { LogoutToast } from "./logout-toast";
 
@@ -37,6 +39,12 @@ export default function LoginPage() {
                 Acceso para el personal de CYM.
               </p>
               <LoginForm />
+              {/* Solo en el despliegue de demostración (lo decide el servidor). */}
+              {isDemoMode() ? (
+                <div className="mt-6">
+                  <DemoLoginButton />
+                </div>
+              ) : null}
             </section>
           </div>
         </main>
