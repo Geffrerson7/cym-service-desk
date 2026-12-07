@@ -5,7 +5,7 @@ import { prisma } from "@/db/prisma";
 export function findUserAuthStatusByEmail(email: string) {
   return prisma.user.findUnique({
     where: { email },
-    select: { id: true, isActive: true },
+    select: { id: true, isActive: true, role: true },
   });
 }
 

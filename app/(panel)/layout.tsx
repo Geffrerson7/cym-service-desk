@@ -2,6 +2,7 @@ import Link from "next/link";
 import { type ReactNode, Suspense } from "react";
 
 import { BrandLogo } from "@/components/brand/brand-logo";
+import { LockIcon } from "@/components/icons/action-icons";
 import { MobileNav } from "@/components/panel/mobile-nav";
 import { NavLinks } from "@/components/panel/nav-links";
 import { SidebarToggle } from "@/components/panel/sidebar-toggle";
@@ -53,6 +54,9 @@ function PanelShell({ children }: { children: ReactNode }) {
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-30 border-b border-line bg-card print:hidden">
+          <Suspense fallback={null}>
+            <DemoNotice />
+          </Suspense>
           <div className="flex items-center justify-between gap-3 px-4 py-3">
             {/* Tablet y escritorio: ocultar o mostrar la barra lateral */}
             <div className="hidden items-center gap-1 md:flex">
@@ -89,6 +93,21 @@ function PanelShell({ children }: { children: ReactNode }) {
         </main>
       </div>
     </div>
+  );
+}
+
+/**
+ * Aviso fijo para la cuenta DEMO (skill demo-mode): puede recorrer todo, pero
+ * cada cambio se rechaza en el servidor y los botones se ven deshabilitados.
+ */
+async function DemoNotice() {
+  const user = await requireUser();
+  if (user.role !== "DEMO") return null;
+  return (
+    <p className="flex items-center justify-center gap-2 bg-accent px-4 py-1.5 text-center text-sm font-medium text-accent-fg">
+      <LockIcon className="size-4 shrink-0" />
+      Modo demo · solo lectura
+    </p>
   );
 }
 
